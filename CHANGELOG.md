@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Permanent assignment policy comparison** (issue #274, PR #276): Ignore irrelevant maximum durations when permanent active or eligible assignments are allowed, preventing false Orchestrator policy drift. This records the previously merged fix.
 
+## [EasyPIM Core 2.3.4] - 2026-12-09
+
+### Fixed
+- **Azure permanent assignments block time-bound assignments** (issue #283): `Set-ActiveAssignment` and `Set-EligibilityAssignment` now always send `maximumDuration` for Azure resource role policies, including with `AllowPermanentActiveAssignment` / `AllowPermanentEligibility` set to true. Omitting it made Azure store `PT0S` and reject every time-bound assignment. ARM accepts `isExpirationRequired: false` together with `maximumDuration`, verified against the live API. The Entra branch is unchanged.
+
+### Tests
+- Azure expiration payload tests now expect `maximumDuration` with permanent assignments allowed; Entra expectations are unchanged.
+
+EasyPIM.Orchestrator is unchanged.
+
 ## [EasyPIM Core 2.3.3] - 2026-09-27
 
 ### Fixed
