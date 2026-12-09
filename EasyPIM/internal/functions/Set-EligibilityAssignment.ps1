@@ -88,7 +88,7 @@ if($entraRole){
     $days = $years * 365
     $normMax = "P${days}D"
   }
-  if ($expire -eq 'true') {
+  if (-not [string]::IsNullOrWhiteSpace($normMax)) {
   $maxField = '"maximumDuration": "'+ $normMax + '",'
   }
   $normMaxDisplay = if ($null -ne $normMax -and $normMax -ne '') { $normMax } else { '<none>' }

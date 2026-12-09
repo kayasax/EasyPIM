@@ -6,7 +6,7 @@
 RootModule = 'EasyPIM.psm1'
 
 # Version number of this module.
-ModuleVersion = '2.3.4'
+ModuleVersion = '2.3.5'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -133,6 +133,13 @@ PrivateData = @{
 
         # ReleaseNotes of this module
     ReleaseNotes = @'
+EasyPIM v2.3.5 - Bug Fix Release
+
+Fixed
+- Entra role policies: Set-ActiveAssignment and Set-EligibilityAssignment now send maximumDuration even when permanent assignments are allowed. Microsoft Graph keeps the value (verified live); omitting it reset the stored duration to PT0S (follow-up to #283).
+
+---
+
     EasyPIM 2.3.4 (2026-12-09)
     - Fixed Azure resource role policies (#283): the expiration rules now always send maximumDuration, including when permanent assignments are allowed. Previously Azure stored PT0S and rejected every time-bound assignment. ARM accepts isExpirationRequired=false together with maximumDuration (verified against the live API). Entra role policies are unchanged.
     - EasyPIM.Orchestrator is unchanged.
@@ -182,6 +189,13 @@ PrivateData = @{
 
     # Appended in 2.0.2 and 2.0.3
     AdditionalReleaseNotes = @'
+EasyPIM v2.3.5 - Bug Fix Release
+
+Fixed
+- Entra role policies: Set-ActiveAssignment and Set-EligibilityAssignment now send maximumDuration even when permanent assignments are allowed. Microsoft Graph keeps the value (verified live); omitting it reset the stored duration to PT0S (follow-up to #283).
+
+---
+
     2.0.31 (2025-10-11)
     - Added Resolve-EasyPIMDirectoryScope helper to normalize tenant, GUID, full path, or display-name scopes.
     - Restored Administrative Unit cleanup support for removal cmdlets with AU GUID or display name resolution.
@@ -232,3 +246,4 @@ HelpInfoURI = 'https://kayasax.github.io/EasyPIM/'
 # DefaultCommandPrefix = ''
 
 }
+

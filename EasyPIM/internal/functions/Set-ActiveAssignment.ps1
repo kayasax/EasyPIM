@@ -81,8 +81,8 @@ function Set-ActiveAssignment($MaximumActiveAssignmentDuration, $AllowPermanentA
     '
 if($EntraRole){
     $maxField = ''
-    if ($expire2 -eq 'true') {
-        # expiration required -> include maximumDuration
+    if (-not [string]::IsNullOrWhiteSpace($MaximumActiveAssignmentDuration)) {
+        # Graph keeps maximumDuration alongside isExpirationRequired=false; omitting it resets it to PT0S
     $maxField = '"maximumDuration": "'+ $MaximumActiveAssignmentDuration + '",'
     }
     $rule = '
