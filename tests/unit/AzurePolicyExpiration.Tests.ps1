@@ -28,11 +28,7 @@ Describe 'Assignment expiration payloads (PR #273)' {
         $rule.target.level | Should -Be $Level
         $rule.target.caller | Should -Be 'Admin'
         @($rule.target.operations) | Should -Contain 'All'
-        if ($Permanent -and $Entra) {
-            $rule.PSObject.Properties.Name | Should -Not -Contain 'maximumDuration'
-        } else {
-            $rule.maximumDuration | Should -Be 'P30D'
-        }
+        $rule.maximumDuration | Should -Be 'P30D'
         if ($Entra) {
             $rule.'@odata.type' | Should -Be '#microsoft.graph.unifiedRoleManagementPolicyExpirationRule'
         } else {

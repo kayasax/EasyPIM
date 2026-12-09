@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Permanent assignment policy comparison** (issue #274, PR #276): Ignore irrelevant maximum durations when permanent active or eligible assignments are allowed, preventing false Orchestrator policy drift. This records the previously merged fix.
 
+## [EasyPIM Core 2.3.5] - 2026-12-09
+
+### Fixed
+- **Entra role expiration rules** (follow-up to #283): send maximumDuration when permanent assignments are allowed. Verified against Microsoft Graph: the value is stored as sent, whereas omitting it stored PT0S.
+
 ## [EasyPIM Orchestrator 1.6.1] - 2026-12-09
 
 ### Fixed
