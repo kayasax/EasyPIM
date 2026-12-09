@@ -99,6 +99,9 @@ function Compare-PIMPolicy {
 	$fields = @(
 		'ActivationDuration',
 		'ActivationRequirement',
+		'ActiveAssignmentRequirement',
+		'AuthenticationContext_Enabled',
+		'AuthenticationContext_Value',
 		'ApprovalRequired',
 		'MaximumEligibilityDuration',
 		'AllowPermanentEligibility',
@@ -146,12 +149,23 @@ function Compare-PIMPolicy {
 					continue
 				}
 			}
+			# A disabled authentication context has no value to compare
+			if ($field -eq 'AuthenticationContext_Value' -and
+				$Expected.PSObject.Properties['AuthenticationContext_Enabled'] -and
+				(ConvertTo-BooleanString -Value $Expected.AuthenticationContext_Enabled) -ne 'true') {
+				continue
+			}
 			$expectedValue = $Expected.$field
 			$liveProperty = $field
 
 			# Map to live property name if needed
 			if ($liveNameMap.ContainsKey($field)) {
 				$liveProperty = $liveNameMap[$field]
+			}
+			# Azure and Group live objects expose the active requirement as ActiveAssignmentRules
+			if ($field -eq 'ActiveAssignmentRequirement' -and $Live -and $Live.PSObject -and
+				-not $Live.PSObject.Properties[$liveProperty] -and $Live.PSObject.Properties['ActiveAssignmentRules']) {
+				$liveProperty = 'ActiveAssignmentRules'
 			}
 
 			$liveValue = $null
@@ -242,7 +256,7 @@ function Compare-PIMPolicy {
 				$normalizedLive = $liveValue
 
 				# Handle boolean fields that might have different representations
-				if ($field -in @('AllowPermanentEligibility', 'AllowPermanentActiveAssignment', 'ApprovalRequired')) {
+				if ($field -in @('AllowPermanentEligibility', 'AllowPermanentActiveAssignment', 'ApprovalRequired', 'AuthenticationContext_Enabled')) {
 					$normalizedExpected = ConvertTo-BooleanString -Value $expectedValue
 					$normalizedLive = ConvertTo-BooleanString -Value $liveValue
 				}

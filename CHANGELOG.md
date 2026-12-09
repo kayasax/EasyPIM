@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Permanent assignment policy comparison** (issue #274, PR #276): Ignore irrelevant maximum durations when permanent active or eligible assignments are allowed, preventing false Orchestrator policy drift. This records the previously merged fix.
 
+## [EasyPIM Orchestrator 1.6.1] - 2026-12-09
+
+### Fixed
+- **Policy drift detection** (issue #282): Compare-PIMPolicy now compares AuthenticationContext_Enabled, AuthenticationContext_Value and ActiveAssignmentRequirement (read from ActiveAssignmentRules for Azure and Group policies).
+
 ## [EasyPIM Core 2.3.4] - 2026-12-09
 
 ### Fixed
