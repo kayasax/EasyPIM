@@ -76,6 +76,61 @@ Describe "Compare-PIMPolicy" {
         }
     }
 
+    Context "Authentication context and active assignment requirement (#282)" {
+        BeforeEach {
+            $script:results = [ref]@()
+            $script:driftCount = [ref]0
+        }
+
+        It "Reports drift when the live authentication context is disabled but expected on" {
+            $expected = [pscustomobject]@{ AuthenticationContext_Enabled = $true; AuthenticationContext_Value = 'c2' }
+            $live = [pscustomobject]@{ AuthenticationContext_Enabled = $false; AuthenticationContext_Value = $null }
+            Compare-PIMPolicy -Type 'EntraRole' -Name 'R' -Expected $expected -Live $live -Results $results -DriftCount $driftCount
+            $results.Value.Status | Should -Be 'Drift'
+            $results.Value.Differences | Should -Match 'AuthenticationContext_Enabled: expected='
+        }
+
+        It "Reports drift when only the authentication context value differs" {
+            $expected = [pscustomobject]@{ AuthenticationContext_Enabled = $true; AuthenticationContext_Value = 'c2' }
+            $live = [pscustomobject]@{ AuthenticationContext_Enabled = $true; AuthenticationContext_Value = 'c1' }
+            Compare-PIMPolicy -Type 'EntraRole' -Name 'R' -Expected $expected -Live $live -Results $results -DriftCount $driftCount
+            $results.Value.Differences | Should -Match 'AuthenticationContext_Value: expected='
+        }
+
+        It "Matches when the authentication context is identical" {
+            $expected = [pscustomobject]@{ AuthenticationContext_Enabled = $true; AuthenticationContext_Value = 'c2' }
+            $live = [pscustomobject]@{ AuthenticationContext_Enabled = 'True'; AuthenticationContext_Value = 'c2' }
+            Compare-PIMPolicy -Type 'EntraRole' -Name 'R' -Expected $expected -Live $live -Results $results -DriftCount $driftCount
+            $results.Value.Status | Should -Be 'Match'
+        }
+
+        It "Ignores the value when the authentication context is disabled in the template" {
+            $expected = [pscustomobject]@{ AuthenticationContext_Enabled = $false; AuthenticationContext_Value = 'c2' }
+            $live = [pscustomobject]@{ AuthenticationContext_Enabled = $false; AuthenticationContext_Value = $null }
+            Compare-PIMPolicy -Type 'EntraRole' -Name 'R' -Expected $expected -Live $live -Results $results -DriftCount $driftCount
+            $results.Value.Status | Should -Be 'Match'
+        }
+
+        It "Reports drift on ActiveAssignmentRequirement for <Prop>" -ForEach @(
+            @{ Prop = 'ActiveAssignmentRequirement'; Type = 'EntraRole' }
+            @{ Prop = 'ActiveAssignmentRules'; Type = 'AzureRole' }
+            @{ Prop = 'ActiveAssignmentRules'; Type = 'Group' }
+        ) {
+            $expected = [pscustomobject]@{ ActiveAssignmentRequirement = @('Justification') }
+            $live = [pscustomobject]@{ $Prop = 'None' }
+            Compare-PIMPolicy -Type $Type -Name 'R' -Expected $expected -Live $live -Results $results -DriftCount $driftCount
+            $results.Value.Status | Should -Be 'Drift'
+            $results.Value.Differences | Should -Match 'ActiveAssignmentRequirement: expected='
+        }
+
+        It "Matches ActiveAssignmentRequirement read from ActiveAssignmentRules" {
+            $expected = [pscustomobject]@{ ActiveAssignmentRequirement = @('Justification') }
+            $live = [pscustomobject]@{ ActiveAssignmentRules = 'Justification' }
+            Compare-PIMPolicy -Type 'AzureRole' -Name 'R' -Expected $expected -Live $live -Results $results -DriftCount $driftCount
+            $results.Value.Status | Should -Be 'Match'
+        }
+    }
+
     Context "Boolean Comparison" {
         It "Should match boolean true (JSON) with string 'true' (API)" {
             $expected = [pscustomobject]@{

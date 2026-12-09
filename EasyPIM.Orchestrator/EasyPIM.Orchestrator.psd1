@@ -1,6 +1,6 @@
 @{
     RootModule        = 'EasyPIM.Orchestrator.psm1'
-    ModuleVersion = '1.6.0'
+    ModuleVersion = '1.6.1'
     GUID              = 'b6f9b3c9-bc6a-4d4b-8c51-7c45d42157cd'
     Author            = 'Loïc MICHEL'
     CompanyName       = 'EasyPIM'
@@ -30,6 +30,13 @@
         ProjectUri = 'https://kayasax.github.io/EasyPIM/template-guide.html'
         LicenseUri = 'https://github.com/kayasax/EasyPIM/blob/main/LICENSE'
 ReleaseNotes = @'
+EasyPIM.Orchestrator v1.6.1 - Bug Fix Release
+
+Fixed
+- Compare-PIMPolicy / Test-PIMPolicyDrift now detect drift on AuthenticationContext_Enabled, AuthenticationContext_Value and ActiveAssignmentRequirement (issue #282).
+
+---
+
 EasyPIM.Orchestrator v1.5.1 - Bug Fix Release
 
 Fixed
@@ -43,3 +50,4 @@ v1.4.12 - Fix Drift Detection
 '@
     } }
 }
+
