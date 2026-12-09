@@ -6,7 +6,7 @@
 RootModule = 'EasyPIM.psm1'
 
 # Version number of this module.
-ModuleVersion = '2.3.3'
+ModuleVersion = '2.3.4'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -133,6 +133,10 @@ PrivateData = @{
 
         # ReleaseNotes of this module
     ReleaseNotes = @'
+    EasyPIM 2.3.4 (2026-12-09)
+    - Fixed Azure resource role policies (#283): the expiration rules now always send maximumDuration, including when permanent assignments are allowed. Previously Azure stored PT0S and rejected every time-bound assignment. ARM accepts isExpirationRequired=false together with maximumDuration (verified against the live API). Entra role policies are unchanged.
+    - EasyPIM.Orchestrator is unchanged.
+
     EasyPIM 2.3.3 (2026-09-27)
     - Fixed ARM GET throttling (#269): honor Retry-After with at most five retries and 60 seconds of total sleep. Mutation requests are not retried.
     - Fixed Azure role enumeration pagination (#277): follow every page using the shared ARM retry helper while preserving continuation queries and authentication context.

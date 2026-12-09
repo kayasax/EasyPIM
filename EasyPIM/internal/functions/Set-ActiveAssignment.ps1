@@ -55,10 +55,10 @@ function Set-ActiveAssignment($MaximumActiveAssignmentDuration, $AllowPermanentA
         $expire2 = "true"   # Expiration required - permanent assignments NOT allowed
     }
 
-    # Azure ARM rejects an expiration rule that carries maximumDuration when isExpirationRequired is
-    # false; only include it when expiration is required (mirrors the Entra branch below).
+    # ARM accepts maximumDuration alongside isExpirationRequired=false (verified against the live API).
+    # Omitting it makes Azure store PT0S, which then rejects every time-bound assignment (#283).
     $maxField = ''
-    if ($expire2 -eq 'true') {
+    if (-not [string]::IsNullOrWhiteSpace($MaximumActiveAssignmentDuration)) {
         $maxField = '"maximumDuration": "'+ $MaximumActiveAssignmentDuration + '",'
     }
     $rule = '

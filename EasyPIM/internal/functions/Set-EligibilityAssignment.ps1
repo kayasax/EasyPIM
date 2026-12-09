@@ -53,10 +53,10 @@ function Set-EligibilityAssignment($MaximumEligibilityDuration, $AllowPermanentE
         write-verbose "2 setting expire to : $expire"
     }
 
-    # Azure ARM rejects an expiration rule that carries maximumDuration when isExpirationRequired is
-    # false; only include it when expiration is required (mirrors the Entra branch below).
+    # ARM accepts maximumDuration alongside isExpirationRequired=false (verified against the live API).
+    # Omitting it makes Azure store PT0S, which then rejects every time-bound assignment (#283).
     $maxField = ''
-    if ($expire -eq 'true') {
+    if (-not [string]::IsNullOrWhiteSpace($max)) {
         $maxField = '"maximumDuration": "'+ $max + '",'
     }
     $rule = '
