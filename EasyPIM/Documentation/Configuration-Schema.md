@@ -11,7 +11,7 @@ A machine-readable schema is published at `docs/schema/pim-configuration.schema.
 { "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json" }
 ```
 
-Validate from PowerShell: `Test-Json -Path .\pim-config.json -SchemaFile .\docs\schema\pim-configuration.schema.json`. The schema also covers the array policy formats (`Policies` as an array with `RoleName`, and the top-level `EntraRolePolicies` / `AzureRolePolicies` / `GroupPolicies`). The legacy root keys of `EasyPIM/config/enhanced-sample-config.json` (`AzureRoles` as an array, `EntraIDRoles`...) are not covered. Note that `principalType` defaults to `User` and `duration` may be omitted (permanent), so the schema does not require them.
+Validate from PowerShell: `Test-Json -Path .\pim-config.json -SchemaFile .\docs\schema\pim-configuration.schema.json`. The schema also covers the array policy formats (`Policies` as an array with `RoleName`, and the top-level `EntraRolePolicies` / `AzureRolePolicies` / `GroupPolicies`). The legacy root keys of `EasyPIM/config/enhanced-sample-config.json` (`AzureRoles` as an array, `EntraIDRoles`...) are still supported by the orchestrator but legacy, and not covered by the schema. Note that `principalType` defaults to `User` and `duration` may be omitted (permanent), so the schema does not require them.
 
 ## Root Configuration Object
 

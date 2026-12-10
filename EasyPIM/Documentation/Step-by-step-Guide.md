@@ -107,6 +107,10 @@ You can express policies using either a **dictionary** (object where each proper
 
 Array entries also accept optional metadata such as `PolicySource`, additional per-role overrides, or alternate template property names (`Template` or `PolicyTemplate`). The orchestrator normalizes both formats to the same internal model before validation.
 
+### Legacy root sections (still supported)
+
+The older flat root sections `EntraIDRoles`, `EntraIDRolesActive`, `AzureRoles` (as an array), `AzureRolesActive`, `GroupRoles` and `GroupRolesActive` are still accepted and mapped to the same internal model. They are **legacy**: prefer the unified `Assignments` block and the `Policies` formats above for new configurations. The JSON Schema does not describe the legacy sections, so editors will flag them. A complete legacy example is in `EasyPIM/config/enhanced-sample-config.json`.
+
 ### Editor validation and autocomplete (JSON Schema)
 
 Add a `$schema` key as the first property of your `pim-config.json` to get validation, autocomplete and hover help in VS Code. The schema covers both the dictionary and the array formats described above.
