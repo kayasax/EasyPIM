@@ -3,6 +3,16 @@
 ## Overview
 This document defines the complete schema for EasyPIM configuration files, including both policy management and assignment orchestration.
 
+## JSON Schema (editor validation)
+
+A machine-readable schema is published at `docs/schema/pim-configuration.schema.json`. Add it to your config for autocomplete and validation in VS Code:
+
+```json
+{ "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json" }
+```
+
+Validate from PowerShell: `Test-Json -Path .\pim-config.json -SchemaFile .\docs\schema\pim-configuration.schema.json`. Note that `principalType` defaults to `User` and `duration` may be omitted (permanent), so the schema does not require them.
+
 ## Root Configuration Object
 
 ```json

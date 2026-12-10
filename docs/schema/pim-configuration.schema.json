@@ -1,0 +1,231 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json",
+  "title": "EasyPIM Orchestrator configuration",
+  "description": "Configuration file for Invoke-EasyPIMOrchestrator. See EasyPIM/Documentation/Configuration-Schema.md.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "ProtectedUsers": {
+      "description": "Principal object IDs never removed by 'initial' mode cleanup.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/guid" }
+    },
+    "PolicyTemplates": {
+      "description": "Reusable policy definitions, referenced by name with the Template property.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/policy" }
+    },
+    "EntraRoles": {
+      "type": "object",
+      "properties": {
+        "Policies": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/definitions/policyOrTemplate" }
+        }
+      }
+    },
+    "AzureRoles": {
+      "type": "object",
+      "properties": {
+        "Policies": {
+          "type": "object",
+          "additionalProperties": {
+            "allOf": [
+              { "$ref": "#/definitions/policyOrTemplate" },
+              {
+                "properties": { "Scope": { "$ref": "#/definitions/azureScope" } },
+                "required": ["Scope"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "GroupRoles": {
+      "description": "Keys under Policies are a group GUID or a group display name. Each group defines Member and/or Owner policies.",
+      "type": "object",
+      "properties": {
+        "Policies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "Member": { "$ref": "#/definitions/policyOrTemplate" },
+              "Owner": { "$ref": "#/definitions/policyOrTemplate" }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "Assignments": {
+      "type": "object",
+      "properties": {
+        "EntraRoles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "roleName": { "type": "string", "minLength": 1 },
+              "RoleName": { "type": "string", "minLength": 1 },
+              "assignments": { "type": "array", "items": { "$ref": "#/definitions/assignment" } }
+            },
+            "required": ["assignments"],
+            "anyOf": [{ "required": ["roleName"] }, { "required": ["RoleName"] }]
+          }
+        },
+        "AzureRoles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "roleName": { "type": "string", "minLength": 1 },
+              "RoleName": { "type": "string", "minLength": 1 },
+              "scope": { "$ref": "#/definitions/azureScope" },
+              "Scope": { "$ref": "#/definitions/azureScope" },
+              "assignments": {
+                "type": "array",
+                "items": {
+                  "allOf": [
+                    { "$ref": "#/definitions/assignment" },
+                    {
+                      "properties": {
+                        "condition": { "type": "string", "description": "ABAC role assignment condition expression." },
+                        "conditionVersion": { "type": "string", "default": "2.0" }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "required": ["assignments"],
+            "allOf": [{ "anyOf": [{ "required": ["roleName"] }, { "required": ["RoleName"] }] }, { "anyOf": [{ "required": ["scope"] }, { "required": ["Scope"] }] }]
+          }
+        },
+        "Groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "groupId": { "$ref": "#/definitions/guid" },
+              "roleName": { "enum": ["Owner", "Member"] },
+              "assignments": { "type": "array", "items": { "$ref": "#/definitions/assignment" } }
+            },
+            "required": ["groupId", "roleName", "assignments"]
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "duration": {
+      "description": "ISO 8601 duration, for example PT2H, P30D, P6M, P1Y.",
+      "type": "string",
+      "pattern": "^P(?!$)(\\d+Y)?(\\d+M)?(\\d+W)?(\\d+D)?(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+S)?)?$"
+    },
+    "assignmentDuration": {
+      "description": "ISO 8601 duration. The module also auto-corrects the shorthand P8H to PT8H for assignments.",
+      "anyOf": [{ "$ref": "#/definitions/duration" }, { "type": "string", "pattern": "^P\\d+[HMS]$" }]
+    },
+    "azureScope": {
+      "type": "string",
+      "pattern": "^/(subscriptions|providers/Microsoft\\.Management/managementGroups)/.+"
+    },
+    "activationRequirement": {
+      "description": "Case-sensitive, comma-separated list of: None, MultiFactorAuthentication, Justification, Ticketing, AuthenticationContext.",
+      "type": "string",
+      "pattern": "^(None|MultiFactorAuthentication|Justification|Ticketing|AuthenticationContext)(,(None|MultiFactorAuthentication|Justification|Ticketing|AuthenticationContext))*$"
+    },
+    "notification": {
+      "type": "object",
+      "properties": {
+        "isDefaultRecipientEnabled": {
+          "oneOf": [{ "type": "boolean" }, { "enum": ["true", "false"] }]
+        },
+        "notificationLevel": { "type": "string" },
+        "NotificationLevel": { "type": "string" },
+        "Recipients": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "notificationGroup": {
+      "type": "object",
+      "properties": {
+        "Alert": { "$ref": "#/definitions/notification" },
+        "Assignee": { "$ref": "#/definitions/notification" },
+        "Approvers": { "$ref": "#/definitions/notification" }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "ActivationDuration": { "$ref": "#/definitions/duration" },
+        "ActivationRequirement": { "$ref": "#/definitions/activationRequirement" },
+        "ActiveAssignmentRequirement": { "type": "string" },
+        "ApprovalRequired": { "type": "boolean" },
+        "AllowPermanentEligibility": { "type": "boolean" },
+        "MaximumEligibilityDuration": { "$ref": "#/definitions/duration" },
+        "AllowPermanentActiveAssignment": { "type": "boolean" },
+        "MaximumActiveAssignmentDuration": { "$ref": "#/definitions/duration" },
+        "Approvers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "$ref": "#/definitions/guid" },
+              "description": { "type": "string" }
+            },
+            "required": ["id"]
+          }
+        },
+        "AuthenticationContext_Enabled": { "type": "boolean" },
+        "AuthenticationContext_Value": { "type": "string" },
+        "Notifications": {
+          "type": "object",
+          "properties": {
+            "Eligibility": { "$ref": "#/definitions/notificationGroup" },
+            "Active": { "$ref": "#/definitions/notificationGroup" },
+            "Activation": { "$ref": "#/definitions/notificationGroup" }
+          }
+        },
+        "Notification_EligibleAssignment_Alert": { "$ref": "#/definitions/notification" },
+        "Notification_EligibleAssignment_Assignee": { "$ref": "#/definitions/notification" },
+        "Notification_EligibleAssignment_Approver": { "$ref": "#/definitions/notification" },
+        "Notification_ActiveAssignment_Alert": { "$ref": "#/definitions/notification" },
+        "Notification_ActiveAssignment_Assignee": { "$ref": "#/definitions/notification" },
+        "Notification_ActiveAssignment_Approver": { "$ref": "#/definitions/notification" },
+        "Notification_Activation_Alert": { "$ref": "#/definitions/notification" },
+        "Notification_Activation_Assignee": { "$ref": "#/definitions/notification" },
+        "Notification_Activation_Approver": { "$ref": "#/definitions/notification" }
+      }
+    },
+    "policyOrTemplate": {
+      "allOf": [
+        { "$ref": "#/definitions/policy" },
+        {
+          "properties": {
+            "Template": { "type": "string", "description": "Name of an entry in PolicyTemplates." }
+          }
+        }
+      ]
+    },
+    "assignment": {
+      "type": "object",
+      "properties": {
+        "principalId": { "$ref": "#/definitions/guid" },
+        "principalType": { "enum": ["User", "Group", "ServicePrincipal"], "default": "User" },
+        "assignmentType": { "enum": ["Eligible", "Active"] },
+        "duration": { "$ref": "#/definitions/assignmentDuration" },
+        "justification": { "type": "string" }
+      },
+      "required": ["principalId", "assignmentType"]
+    }
+  }
+}
+
+
+
