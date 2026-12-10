@@ -20,25 +20,36 @@
       "type": "object",
       "properties": {
         "Policies": {
-          "type": "object",
-          "additionalProperties": { "$ref": "#/definitions/policyOrTemplate" }
+          "oneOf": [
+            { "type": "object", "additionalProperties": { "$ref": "#/definitions/policyOrTemplate" } },
+            { "type": "array", "items": { "$ref": "#/definitions/rolePolicyItem" } }
+          ]
         }
       }
+    },
+    "EntraRolePolicies": {
+      "description": "Top-level array format.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/rolePolicyItem" }
+    },
+    "AzureRolePolicies": {
+      "description": "Top-level array format.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/azureRolePolicyItem" }
+    },
+    "GroupPolicies": {
+      "description": "Top-level array format.",
+      "type": "array",
+      "items": { "type": "object" }
     },
     "AzureRoles": {
       "type": "object",
       "properties": {
         "Policies": {
-          "type": "object",
-          "additionalProperties": {
-            "allOf": [
-              { "$ref": "#/definitions/policyOrTemplate" },
-              {
-                "properties": { "Scope": { "$ref": "#/definitions/azureScope" } },
-                "required": ["Scope"]
-              }
-            ]
-          }
+          "oneOf": [
+            { "type": "object", "additionalProperties": { "$ref": "#/definitions/azureRolePolicyItem" } },
+            { "type": "array", "items": { "$ref": "#/definitions/azureRolePolicyItem" } }
+          ]
         }
       }
     },
@@ -203,6 +214,24 @@
         "Notification_Activation_Approver": { "$ref": "#/definitions/notification" }
       }
     },
+    "rolePolicyItem": {
+      "allOf": [
+        { "$ref": "#/definitions/policyOrTemplate" },
+        {
+          "properties": { "RoleName": { "type": "string" }, "roleName": { "type": "string" } },
+          "anyOf": [{ "required": ["RoleName"] }, { "required": ["roleName"] }]
+        }
+      ]
+    },
+    "azureRolePolicyItem": {
+      "allOf": [
+        { "$ref": "#/definitions/policyOrTemplate" },
+        {
+          "properties": { "Scope": { "$ref": "#/definitions/azureScope" } },
+          "required": ["Scope"]
+        }
+      ]
+    },
     "policyOrTemplate": {
       "allOf": [
         { "$ref": "#/definitions/policy" },
@@ -226,6 +255,7 @@
     }
   }
 }
+
 
 
 
