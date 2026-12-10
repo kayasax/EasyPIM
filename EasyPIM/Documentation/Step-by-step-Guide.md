@@ -107,6 +107,21 @@ You can express policies using either a **dictionary** (object where each proper
 
 Array entries also accept optional metadata such as `PolicySource`, additional per-role overrides, or alternate template property names (`Template` or `PolicyTemplate`). The orchestrator normalizes both formats to the same internal model before validation.
 
+### Editor validation and autocomplete (JSON Schema)
+
+Add a `$schema` key as the first property of your `pim-config.json` to get validation, autocomplete and hover help in VS Code. The schema covers both the dictionary and the array formats described above.
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json",
+  "ProtectedUsers": []
+}
+```
+
+Notes:
+* For a local copy, use a relative path (`../docs/schema/pim-configuration.schema.json`) or a `file:///C:/...` URI. An absolute `C:/...` path is not loaded by VS Code.
+* Assignment durations such as `P8H` are normalized to `PT8H` by the orchestrator, but the schema accepts them only for assignments. Policy durations must be strict ISO 8601 (`PT8H`).
+* Details: [Configuration-Schema](Configuration-Schema.md).
 
 <a id="step-0"></a>
 ## Step 0 — Backup current policies (once)
@@ -150,6 +165,7 @@ Write pim-config.json
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json",
   "ProtectedUsers": [
     "00000000-0000-0000-0000-000000000001",//break glass account objectID
     "00000000-0000-0000-0000-000000000002"//IAM admins Group obejctID
