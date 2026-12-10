@@ -128,6 +128,10 @@
       "type": "string",
       "pattern": "^P(?!$)(\\d+Y)?(\\d+M)?(\\d+W)?(\\d+D)?(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+S)?)?$"
     },
+    "assignmentDuration": {
+      "description": "ISO 8601 duration. The module also auto-corrects the shorthand P8H to PT8H for assignments.",
+      "anyOf": [{ "$ref": "#/definitions/duration" }, { "type": "string", "pattern": "^P\\d+[HMS]$" }]
+    },
     "azureScope": {
       "type": "string",
       "pattern": "^/(subscriptions|providers/Microsoft\\.Management/managementGroups)/.+"
@@ -215,12 +219,13 @@
         "principalId": { "$ref": "#/definitions/guid" },
         "principalType": { "enum": ["User", "Group", "ServicePrincipal"], "default": "User" },
         "assignmentType": { "enum": ["Eligible", "Active"] },
-        "duration": { "$ref": "#/definitions/duration" },
+        "duration": { "$ref": "#/definitions/assignmentDuration" },
         "justification": { "type": "string" }
       },
       "required": ["principalId", "assignmentType"]
     }
   }
 }
+
 
 
