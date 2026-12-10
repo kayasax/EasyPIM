@@ -40,6 +40,8 @@ Get-PIMAzureResourceEligibleAssignment -TenantID $tenantId -SubscriptionId $subI
 Invoke-EasyPIMOrchestrator -TenantId $tenantId -ConfigurationPath "./pim-config.json"
 ```
 
+Tip: add `"$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json"` as the first key of your config for validation and autocomplete in VS Code. See [Configuration-Schema](EasyPIM/Documentation/Configuration-Schema.md).
+
 ---
 
 ## ✨ Things The Portal Can't Do

@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json",
   "ProtectedUsers": [
     "7a55ec4d-028e-4ff1-8ee9-93da07b6d5d5",
     "9f2aacfc-8c80-41a7-ba07-121e0cb29757"
@@ -175,7 +176,7 @@
           {
             "principalId": "8b0995d0-4c07-4814-98c8-550dc0af62cf",
             "assignmentType": "Active",
-            "duration": "P8H",
+            "duration": "PT8H",
             "justification": "L2 group"
           }
         ]

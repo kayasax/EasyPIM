@@ -11,7 +11,7 @@ A machine-readable schema is published at `docs/schema/pim-configuration.schema.
 { "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json" }
 ```
 
-Validate from PowerShell: `Test-Json -Path .\pim-config.json -SchemaFile .\docs\schema\pim-configuration.schema.json`. Note that `principalType` defaults to `User` and `duration` may be omitted (permanent), so the schema does not require them.
+Validate from PowerShell: `Test-Json -Path .\pim-config.json -SchemaFile .\docs\schema\pim-configuration.schema.json`. The schema also covers the array policy formats (`Policies` as an array with `RoleName`, and the top-level `EntraRolePolicies` / `AzureRolePolicies` / `GroupPolicies`). The legacy root keys of `EasyPIM/config/enhanced-sample-config.json` (`AzureRoles` as an array, `EntraIDRoles`...) are not covered. Note that `principalType` defaults to `User` and `duration` may be omitted (permanent), so the schema does not require them.
 
 ## Root Configuration Object
 
@@ -35,7 +35,7 @@ Policy templates allow reusable policy configurations across multiple roles.
     "TemplateName": {
       "ActivationDuration": "string (ISO 8601 duration, e.g., 'PT2H')",
       "ActivationRequirement": "string (comma-separated: 'MultiFactorAuthentication', 'Justification')",
-  // Accepted values (case-sensitive): "None", "MultiFactorAuthentication", "Justification", "Ticketing"
+  // Accepted values (case-sensitive): "None", "MultiFactorAuthentication", "Justification", "Ticketing", "AuthenticationContext"
   // Multiple values must be comma-separated with exact casing
       "ApprovalRequired": "boolean",
       "AllowPermanentEligibility": "boolean",
@@ -194,9 +194,9 @@ Inline role policy objects accept the same properties as templates (ActivationDu
         "assignments": [
           {
             "principalId": "string (required - Azure AD Object ID, e.g., '12345678-1234-1234-1234-123456789012')",
-            "principalType": "string (required - 'User', 'Group', or 'ServicePrincipal')",
+            "principalType": "string (optional - 'User' (default), 'Group', or 'ServicePrincipal')",
             "assignmentType": "string (required - 'Eligible' or 'Active')",
-            "duration": "string (required for Active assignments - ISO 8601 duration)",
+            "duration": "string (optional - ISO 8601 duration, omit for a permanent assignment)",
             "justification": "string (optional - reason for assignment)"
           }
         ]
@@ -209,9 +209,9 @@ Inline role policy objects accept the same properties as templates (ActivationDu
         "assignments": [
           {
             "principalId": "string (required - Azure AD Object ID)",
-            "principalType": "string (required - 'User', 'Group', or 'ServicePrincipal')",
+            "principalType": "string (optional - 'User' (default), 'Group', or 'ServicePrincipal')",
             "assignmentType": "string (required - 'Eligible' or 'Active')",
-            "duration": "string (required for Active assignments - ISO 8601 duration)",
+            "duration": "string (optional - ISO 8601 duration, omit for a permanent assignment)",
             "justification": "string (optional - reason for assignment)",
             "condition": "string (optional - ABAC role assignment condition expression)",
             "conditionVersion": "string (optional - condition language version, defaults to '2.0')"
@@ -226,9 +226,9 @@ Inline role policy objects accept the same properties as templates (ActivationDu
         "assignments": [
           {
             "principalId": "string (required - Azure AD Object ID)",
-            "principalType": "string (required - 'User', 'Group', or 'ServicePrincipal')",
+            "principalType": "string (optional - 'User' (default), 'Group', or 'ServicePrincipal')",
             "assignmentType": "string (required - 'Eligible' or 'Active')",
-            "duration": "string (required for Active assignments - ISO 8601 duration)",
+            "duration": "string (optional - ISO 8601 duration, omit for a permanent assignment)",
             "justification": "string (optional - reason for assignment)"
           }
         ]
@@ -253,6 +253,7 @@ Inline role policy objects accept the same properties as templates (ActivationDu
   - MultiFactorAuthentication
   - Justification
   - Ticketing
+  - AuthenticationContext
 - You can combine multiple values separated by commas, for example: "MultiFactorAuthentication,Justification"
 
 - **Format**: `12345678-1234-1234-1234-123456789012`
@@ -279,7 +280,7 @@ Only supported for `Assignments.AzureRoles`. Entra ID and Group role assignments
 ### Required Fields
 1. **Policy Templates**: Template name, at least one policy property
 2. **Policies**: Role name, either Template or inline policy properties
-3. **Assignments**: roleName, principalId, principalType, assignmentType
+3. **Assignments**: roleName, principalId, assignmentType (principalType defaults to User)
 4. **Azure Assignments**: Additional scope requirement
 5. **Group Assignments**: Additional groupId requirement
 
@@ -287,10 +288,10 @@ Only supported for `Assignments.AzureRoles`. Entra ID and Group role assignments
 1. **principalId**: Must be valid GUID format
 2. **duration**: Must be valid ISO 8601 duration
 3. **assignmentType**: Must be 'Eligible' or 'Active'
-4. **principalType**: Must be 'User', 'Group', or 'ServicePrincipal'
+4. **principalType**: When set, must be 'User', 'Group', or 'ServicePrincipal'
 
 ### Business Logic
-1. **Active assignments**: MUST have duration specified
+1. **Active assignments**: duration is optional; when omitted the assignment is permanent (if the role policy allows it)
 2. **Eligible assignments**: Duration is optional
 3. **Azure role policies**: MUST have scope specified
 4. **Template references**: Must exist in PolicyTemplates section

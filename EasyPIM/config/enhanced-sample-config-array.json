@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/kayasax/EasyPIM/main/docs/schema/pim-configuration.schema.json",
   "PolicyTemplates": {
     "Standard": {
       "ActivationDuration": "PT8H",
