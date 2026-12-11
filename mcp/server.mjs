@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Local, read-only MCP server for EasyPIM Orchestrator configs. No network, no Azure/Graph calls.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { PwshSession, q } from './pwsh-session.mjs';
 import { lintConfig, diffConfigs } from './lint.mjs';
+import { loadSettings, saveSettings, pickConfigPath, SETTINGS_PATH } from './settings.mjs';
 import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -32,7 +33,9 @@ const fail = (t) => ({ isError: true, ...text(t) });
 function load({ path, json }) {
   if (path) return JSON.parse(readFileSync(path, 'utf8'));
   if (json) return JSON.parse(json);
-  throw new Error('Provide either path or json.');
+  const saved = loadSettings().configPath;
+  if (saved) return JSON.parse(readFileSync(saved, 'utf8'));
+  throw new Error('Provide either path or json, or run the onboarding tool to save a default config.');
 }
 
 function check(config) {
@@ -123,6 +126,7 @@ async function tenantTool(script, { jsonOnly = false } = {}) {
 }
 
 const TID = z.string().optional().describe('Tenant GUID or domain. Defaults to the tenant you are signed in to (see connection_status).');
+const CFG = z.string().optional().describe('Path to pim-config.json. Defaults to the path saved by the onboarding tool.');
 // Fills in the signed-in tenant when the caller does not pass one, so the model never has to guess it.
 function tenantToolReg(name, desc, shape, handler) {
   server.tool(name, desc, shape, async (args) => {
@@ -177,14 +181,17 @@ tenantToolReg('get_role_policy', 'Read the LIVE PIM policy settings of Entra rol
 }, async ({ tenantId, roleNames }) => tenantTool(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`), { jsonOnly: true }));
 
 tenantToolReg('drift', 'Compare a config file with the live tenant policies (Test-PIMPolicyDrift, read-only).', {
-  tenantId: TID, configPath: z.string(),
-}, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(configPath)} -PassThru`), { jsonOnly: true }));
+  tenantId: TID, configPath: CFG,
+}, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(pickConfigPath(configPath))} -PassThru`), { jsonOnly: true }));
 
 tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched.', {
-  tenantId: TID, configPath: z.string(),
+  tenantId: TID, configPath: CFG,
   mode: z.enum(['delta', 'initial']).default('delta').describe('initial may list removals of assignments not in the config'),
   skipAssignments: z.boolean().default(false), skipPolicies: z.boolean().default(false),
-}, async ({ tenantId, configPath, mode, skipAssignments, skipPolicies }) => tenantTool(`
+}, async ({ tenantId, configPath: cp, mode, skipAssignments, skipPolicies }) => {
+  let configPath;
+  try { configPath = pickConfigPath(cp); } catch (e) { return fail(String(e.message ?? e)); }
+  return tenantTool(`
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('easypim-plan-' + [guid]::NewGuid() + '.json')
   try {
     $cfg = Get-Content -Raw ${q(configPath)} | ConvertFrom-Json -AsHashtable
@@ -192,7 +199,8 @@ tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothi
     $cfg | ConvertTo-Json -Depth 20 | Set-Content $tmp -Encoding utf8
     $ErrorActionPreference = 'Continue'
     Invoke-EasyPIMOrchestrator -ConfigFilePath $tmp -TenantId ${q(tenantId)} -Mode ${mode} -WhatIf ${skipAssignments ? '-SkipAssignments' : ''} ${skipPolicies ? '-SkipPolicies' : ''} *>&1 | Out-String -Width 300
-  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`));
+  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`);
+});
 
 tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields, not notifications or approvers.', {
   tenantId: TID, roleNames: z.array(z.string()).min(1).max(30),
@@ -232,6 +240,63 @@ tenantToolReg('resolve_principals', 'Resolve Entra object IDs to names (users an
     return text(rows);
   } catch (e) { return fail(String(e.message ?? e)); }
 });
+
+const ONBOARDING_GUIDE = 'Walk the user through the steps one at a time, in their language, with short messages. Do the step yourself when a tool exists. Never apply changes to the tenant: this server is read-only.';
+
+server.tool('onboarding', 'Guided first-run setup. Reports what is ready (modules, sign-in, config file) and the single next step. Call it first when the user is new, has no config, or asks how to start. Pass configPath to save an existing config as the default.', {
+  configPath: z.string().optional().describe('Existing config to use by default from now on'),
+}, async ({ configPath }) => {
+  try {
+    if (configPath) {
+      if (!existsSync(configPath)) return fail(`File not found: ${configPath}`);
+      saveSettings({ configPath });
+    }
+    await getToken().catch(() => null);
+    const auth = authState();
+    const modOut = await pwsh.run(`@('EasyPIM','EasyPIM.Orchestrator') | ForEach-Object { [pscustomobject]@{ name = $_; found = [bool](Get-Module -ListAvailable $_) } } | ConvertTo-Json -Compress -AsArray`);
+    const mods = JSON.parse(modOut.split(/\r?\n/).reverse().find((l) => /^\s*\[/.test(l)) ?? '[]');
+    const modulesOk = [CORE, ORCH].every((p, i) => existsSync(p) || mods[i]?.found);
+    const saved = loadSettings().configPath;
+    const configOk = !!saved && existsSync(saved);
+    const steps = [
+      { step: 'modules', done: modulesOk, detail: modulesOk ? 'EasyPIM and EasyPIM.Orchestrator found' : 'Install: Install-Module EasyPIM, EasyPIM.Orchestrator -Scope CurrentUser' },
+      { step: 'sign-in', done: !!auth.token, detail: auth.token ? `Signed in to ${auth.tenantId} as ${auth.account ?? 'unknown'}` : 'Ask the user for the tenant (GUID or domain), then call connect_tenant and show the device code' },
+      { step: 'config', done: configOk, detail: configOk ? `Default config: ${saved}` : 'No config yet. If the user has one, call onboarding with configPath. Otherwise call create_starter_config to build one from the live tenant' },
+    ];
+    const next = steps.find((s) => !s.done);
+    return text({ guide: ONBOARDING_GUIDE, settingsFile: SETTINGS_PATH, steps, next: next ? next.step : 'ready: suggest lint_config, drift, then plan' });
+  } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+tenantToolReg('create_starter_config', 'Create a first pim-config.json from the LIVE tenant for users who have no config yet: protects the signed-in account and exports the current policy of the given Entra roles. Writes the file only if it does not exist, validates it, and saves it as the default config. Read-only on the tenant.', {
+  tenantId: TID,
+  path: z.string().describe('Where to create the file, for example C:\\\\Users\\\\me\\\\pim-config.json'),
+  roleNames: z.array(z.string()).min(1).max(30).default(['Global Administrator', 'Privileged Role Administrator', 'Security Administrator']),
+}, async ({ tenantId, path, roleNames }) => {
+  try {
+    if (existsSync(path)) return fail(`Refusing to overwrite ${path}. Choose another path.`);
+    await ensureSession();
+    const me = await pwsh.run(`(Invoke-MgGraphRequest -Method GET -Uri 'v1.0/me?$select=id').id`);
+    const myId = me.split(/\r?\n/).map((l) => l.trim()).reverse().find((l) => /^[0-9a-f-]{36}$/i.test(l));
+    if (!myId) return fail('Could not read the signed-in user id.');
+    const out = await pwsh.run(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`));
+    const list = [].concat(JSON.parse(out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l))));
+    const config = {
+      ProtectedUsers: [myId],
+      EntraRoles: { Policies: Object.fromEntries(list.map((p) => [p.RoleName, policyToConfig(p)])) },
+    };
+    const validation = check(config);
+    if (!validation.valid) return fail({ message: 'Generated config is invalid, nothing written.', validation });
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(config, null, 2), { flag: 'wx' });
+    saveSettings({ configPath: path });
+    return text({ created: path, protectedUser: myId, roles: Object.keys(config.EntraRoles.Policies), nextSteps: 'Review the file, then run lint_config and drift. It only mirrors current settings, so plan should show no change.' });
+  } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+server.prompt('onboarding', 'Set up EasyPIM MCP step by step', async () => ({
+  messages: [{ role: 'user', content: { type: 'text', text: 'Help me get started with EasyPIM. Call the onboarding tool and guide me one step at a time.' } }],
+}));
 
 process.on('exit', () => pwsh.stop());
 await server.connect(new StdioServerTransport());

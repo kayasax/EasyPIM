@@ -2,7 +2,20 @@
 
 Local MCP server that helps an AI client write, check and preview EasyPIM Orchestrator configs. It runs over stdio on your machine: no hosting and no LLM key (your client's model is used). Everything is **read-only**: no tool changes your tenant.
 
+## Getting started
+
+New to EasyPIM or no config yet? In VS Code Chat run the `/mcp.easypim-orchestrator.onboarding` prompt, or just ask "help me get started". The `onboarding` tool checks the modules, your sign-in and your config, then guides you one step at a time. With no config, `create_starter_config` builds one from your live tenant (protects your account, mirrors the current policy of a few roles) and never overwrites an existing file.
+
+The chosen config path is saved in `~/.easypim-mcp/config.json` (no secrets) so `lint_config`, `drift`, `plan` and friends work without a path. An explicit `path` or `configPath` always wins. `tenantId` is optional everywhere and defaults to the tenant you are signed in to.
+
 ## Tools
+
+Setup:
+
+| Tool | What it does |
+|---|---|
+| `onboarding` | Checklist (modules, sign-in, config) and the single next step. Pass `configPath` to save an existing config as default |
+| `create_starter_config` | First config from the live tenant, validated, written only if the file does not exist |
 
 Offline (no tenant access):
 
