@@ -242,7 +242,9 @@ const OBSERVATION_CONTEXT = {
   'no-mfa': 'MFA may be enforced by Conditional Access instead (not read by this tool), so this can be a false positive.',
   'no-justification': 'Some low-risk roles do not need one. Your policy decides.',
   'long-activation': 'A long window may match a real shift pattern. Weigh against re-activation friction.',
-  'privileged-no-approval': 'Approval adds a delay and needs available approvers. Without approvers (not read here) it can lock people out.',
+  'privileged-no-approval': 'Approval adds a delay and needs available approvers. Make sure approvers exist before requiring it, or people can be locked out.',
+  'approval-no-approvers': 'Entra may fall back to Privileged Role Administrators when none are listed. Verify in the portal, the approver list is only checked for emptiness here.',
+  'activation-alert-silent': 'Alerts may be sent by other means (SIEM, Entra audit alerts). Notification content beyond this one rule is not analysed.',
 };
 
 tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the tenant (no config file needed): returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
@@ -290,6 +292,11 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
       protectedRolesAmongThem: b.appliesTo.map((p) => p.split('/')[3]).filter((n) => protectedSet.has(n)),
       legitimateReasons: OBSERVATION_CONTEXT[b.id] ?? 'Depends on your risk decisions.',
     }));
+    const rawObservations = [];
+    const flag = (id, what, roles) => { if (roles.length) rawObservations.push({ id, what, roles, protectedRolesAmongThem: roles.filter((n) => protectedSet.has(n)), legitimateReasons: OBSERVATION_CONTEXT[id] }); };
+    flag('approval-no-approvers', 'Approval is required but no approver is listed in the policy. Check who actually approves.', policies.filter((p) => toBool(p.ApprovalRequired) && !String(p.Approvers ?? '').trim()).map((p) => p.RoleName));
+    flag('activation-alert-silent', 'Activation alert notification has no default recipient and no extra recipient, so nobody is alerted when this role is activated.', policies.filter((p) => toBool(p.Notification_Activation_Alert_isDefaultRecipientEnabled) === false && !String(p.Notification_Activation_Alert_Recipients ?? '').trim()).map((p) => p.RoleName));
+    observations.push(...rawObservations);
     return text({
       rolesAnalysed: names.length,
       refactoring: {
@@ -300,7 +307,7 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
       easypimProtectedRoles: { roles: [...protectedSet].filter((n) => names.includes(n)), note: 'EasyPIM Orchestrator refuses to modify these unless -AllowProtectedRoles is used. Reading them is allowed.' },
       trust: {
         nothingWasChanged: true,
-        notAssessed: ['Approvers and notification settings', 'Conditional Access and authentication-context content', 'Actual (not just allowed) permanent assignments', 'Azure roles and PIM for Groups', 'Break-glass account design'],
+        notAssessed: ['Approver identities and most notification settings (only "approval required but list empty" and "silent activation alert" are checked)', 'Conditional Access and authentication-context content', 'Actual (not just allowed) permanent assignments', 'Azure roles and PIM for Groups', 'Break-glass account design'],
         rulesForTheAssistant: 'Report only what is in this output. Do NOT invent target values (durations, approvers, new templates) as if produced by the tool: label any such suggestion as your own opinion. Do not call this a security audit. Any change must be reviewed by a human and checked with a WhatIf plan first.',
       },
     });
