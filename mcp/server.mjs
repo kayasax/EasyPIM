@@ -46,7 +46,15 @@ function check(config) {
   return { valid: ok, errorCount: errors.length, errors: errors.slice(0, 50) };
 }
 
-const server = new McpServer({ name: 'easypim-orchestrator', version: '0.1.0' });
+const INSTRUCTIONS = `The user does not know tool names. Map plain language to tools yourself and never ask them to name or call a tool.
+- "analyse / audit / review my tenant or PIM settings", "what can I clean up": analyze_tenant (Entra roles by default; kind=azure for Azure roles). It needs no config file.
+- "who has role X", "what is role X set to": who_has_role, get_role_policy.
+- "check / clean up / simplify my config": validate_config, lint_config, rationalize_config.
+- "I have no config", "get me started": onboarding, then create_starter_config.
+If a tenant tool says the user is not signed in, do it for them: ask only for the tenant (domain or ID) if unknown, run connect_tenant, show the sign-in code and URL, wait for the user to say done, check connection_status, then continue the original request. Use service=azure for Azure roles.
+Everything is read-only. Report only what the tools return and do not invent target values.`;
+
+const server = new McpServer({ name: 'easypim-orchestrator', version: '0.1.0' }, { instructions: INSTRUCTIONS });
 
 const source = { path: z.string().optional().describe('Path to pim-config.json'), json: z.string().optional().describe('Config content as JSON text') };
 
@@ -192,7 +200,7 @@ function tenantToolReg(name, desc, shape, handler) {
   server.tool(name, desc, shape, async (args) => {
     await getToken().catch(() => null);
     const tenantId = args.tenantId ?? authState().tenantId;
-    if (!tenantId) return fail('Not signed in. Call connect_tenant first.');
+    if (!tenantId) return fail('Not signed in. Ask the user which tenant (domain or ID) if you do not know it, call connect_tenant, show them the code and URL, wait until they confirm, then retry their original request.');
     return handler({ ...args, tenantId });
   });
 }
