@@ -6,6 +6,7 @@ import { lintConfig, diffConfigs } from './lint.mjs';
 import { propose } from './rationalize.mjs';
 import { loadSettings, saveSettings, pickConfigPath, SETTINGS_PATH } from './settings.mjs';
 import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
+import { beginAzureLogin, getArmToken, azureAuthState } from './auth-azure.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -132,6 +133,47 @@ async function ensureSession() {
 }
 
 const asJson = (expr) => `${expr} | ConvertTo-Json -Depth 8 -Compress`;
+
+let loadedArm = null;
+// Signs the pwsh session in to Azure with the delegated ARM token so the Core module can read Azure role policies.
+async function ensureAzureSession(tenantId, subscriptionId) {
+  const arm = await getArmToken(tenantId);
+  if (!arm) throw new Error('Not signed in to Azure. Call connect_tenant with service=azure, complete the device code sign-in, then retry.');
+  const key = `${arm}|${subscriptionId}`;
+  if (loadedArm === key) return;
+  const upn = azureAuthState().account ?? 'user';
+  const out = await pwsh.run(`
+    Import-Module Az.Accounts -WarningAction SilentlyContinue
+    Connect-AzAccount -AccessToken ${q(arm)} -AccountId ${q(upn)} -Tenant ${q(tenantId)} -SubscriptionId ${q(subscriptionId)} -WarningAction SilentlyContinue | Out-Null
+    'ok'`);
+  if (!/ok\s*$/.test(out)) throw new Error(`Azure session setup failed: ${out.slice(-500)}`);
+  loadedArm = key;
+}
+
+async function arm(path, token) {
+  const r = await fetch(`https://management.azure.com${path}`, {   headers: { Authorization: `Bearer ${token}`, 'Accept-Language': 'en-US' } });
+  if (!r.ok) throw new Error(`ARM ${r.status} on ${path.split('?')[0]}: ${(await r.text()).slice(0, 300)}`);
+  return r.json();
+}
+
+// Azure roles that have eligible or active assignments at the subscription scope (or inherited), or the roles asked for.
+async function azureRoleNames(tenantId, subscriptionId, wanted) {
+  const token = await getArmToken(tenantId);
+  if (!token) throw new Error('Not signed in to Azure. Call connect_tenant with service=azure first.');
+  let sub = subscriptionId;
+  if (!sub) {
+    const subs = (await arm('/subscriptions?api-version=2022-12-01', token)).value ?? [];
+    if (subs.length !== 1) throw new Error(`Pass subscriptionId. Subscriptions visible: ${subs.map((s) => `${s.displayName} (${s.subscriptionId})`).join(', ') || 'none'}`);
+    sub = subs[0].subscriptionId;
+  }
+  if (wanted?.length) return { names: wanted, subscriptionId: sub };
+  const names = new Set();
+  for (const k of ['roleEligibilityScheduleInstances', 'roleAssignmentScheduleInstances']) {
+    const j = await arm(`/subscriptions/${sub}/providers/Microsoft.Authorization/${k}?api-version=2020-10-01&$filter=atScope()`, token);
+    for (const i of j.value ?? []) { const n = i.properties?.expandedProperties?.roleDefinition?.displayName; if (n) names.add(n.trim()); }
+  }
+  return { names: [...names], subscriptionId: sub };
+}
 // jsonOnly keeps just the last JSON line, dropping console chatter written by the module.
 async function tenantTool(script, { jsonOnly = false } = {}) {
   try {
@@ -175,18 +217,24 @@ function policyToConfig(p) {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ''));
 }
 
-server.tool('connect_tenant', 'Start a read-only device-code sign-in to a tenant (Graph read scopes only). Returns a code to enter at the URL. Never use a tenant you are not allowed to read.', { tenantId: z.string().describe('Tenant GUID or domain') }, async ({ tenantId }) => {
+server.tool('connect_tenant', 'Start a read-only device-code sign-in to a tenant. service=graph (default) reads Entra roles; service=azure reads Azure role policies via ARM (separate sign-in, your own Azure RBAC applies). Returns a code to enter at the URL. Never use a tenant you are not allowed to read.', { tenantId: z.string().describe('Tenant GUID or domain'), service: z.enum(['graph', 'azure']).default('graph') }, async ({ tenantId, service }) => {
   try {
+    if (service === 'azure') {
+      loadedArm = null;
+      const r = await beginAzureLogin(tenantId);
+      return text(`${r.message}\nWhen done, call connection_status. Scope requested (read-only use): Azure Resource Manager user_impersonation, limited by your own Azure RBAC.`);
+    }
     loadedToken = null;
     const r = await beginDeviceLogin(tenantId);
     return text(`${r.message}\nWhen done, call connection_status. Scopes requested (read-only): ${READ_SCOPES.join(', ')}`);
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
-server.tool('connection_status', 'Report whether the device-code sign-in completed.', {}, async () => {
+server.tool('connection_status', 'Report whether the device-code sign-ins (graph and azure) completed.', {}, async () => {
   await getToken().catch(() => null);
-  const s = authState();
-  return text({ tenantId: s.tenantId, signedIn: !!s.token, account: s.account, error: s.error, waitingForUser: !s.token && !s.error && !!s.pending });
+  await getArmToken().catch(() => null);
+  const s = authState(); const a = azureAuthState();
+  return text({ tenantId: s.tenantId, signedIn: !!s.token, account: s.account, error: s.error, waitingForUser: !s.token && !s.error && !!s.pending, azure: { signedIn: !!a.token, tenantId: a.tenantId, error: a.error, waitingForUser: !a.token && !a.error && !!a.pending } });
 });
 
 tenantToolReg('who_has_role', 'List the LIVE Entra role eligible and active assignments from the tenant (read-only). Filter by role name and/or user principal name.', {
@@ -235,6 +283,7 @@ tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Polic
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
+const EASYPIM_PROTECTED_AZURE = ['Owner', 'User Access Administrator'];
 const EASYPIM_PROTECTED_ENTRA = ['Global Administrator', 'Privileged Role Administrator', 'Security Administrator', 'User Access Administrator'];
 const OBSERVATION_CONTEXT = {
   'permanent-active': 'Break-glass or emergency accounts, or service principals that cannot activate. Check the actual assignments before acting.',
@@ -249,11 +298,22 @@ const OBSERVATION_CONTEXT = {
 
 tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the tenant (no config file needed): returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
   tenantId: TID,
-  scope: z.enum(['assigned', 'all']).default('assigned'),
+  kind: z.enum(['entra', 'azure']).default('entra').describe('entra = Entra directory roles, azure = Azure RBAC roles of one subscription (needs connect_tenant service=azure)'),
+  subscriptionId: z.string().optional().describe('Azure only. Defaults to the single visible subscription.'),
+  roles: z.array(z.string()).optional().describe('Azure only. Role names to analyse. Defaults to roles that have assignments.'),
+  scope: z.enum(['assigned', 'all']).default('assigned').describe('Entra only'),
   outputPath: z.string().optional().describe('Write the proposed template-based config to this NEW file (must not exist)'),
-}, async ({ tenantId, scope, outputPath }) => {
+}, async ({ tenantId, scope, outputPath, kind, subscriptionId, roles }) => {
   try {
     if (outputPath && existsSync(outputPath)) return fail(`Refusing to overwrite ${outputPath}.`);
+    const azure = kind === 'azure';
+    let names; let sub;
+    if (azure) {
+      ({ names, subscriptionId: sub } = await azureRoleNames(tenantId, subscriptionId, roles));
+      if (!names.length) return fail('No Azure roles found to analyse.');
+      await ensureSession();
+      await ensureAzureSession(tenantId, sub);
+    } else {
     await ensureSession();
     const listOut = await pwsh.run(`
       $defs = (Invoke-MgGraphRequest -Method GET -Uri "v1.0/roleManagement/directory/roleDefinitions").value
@@ -267,15 +327,21 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
       $ids = $ids | Select-Object -Unique
       $names = @($defs | Where-Object { $_.isBuiltIn -and $ids -contains $_.id } | ForEach-Object { $_.displayName })` : ''}
       ConvertTo-Json -Compress -InputObject @($names)`);
-    const names = JSON.parse(listOut.split(/\r?\n/).reverse().find((l) => /^\s*\[/.test(l)) ?? '[]');
+    names = JSON.parse(listOut.split(/\r?\n/).reverse().find((l) => /^\s*\[/.test(l)) ?? '[]');
     if (!names.length) return fail('No roles found to analyse.');
+    }
     const policies = [];
     for (let i = 0; i < names.length; i += 20) {
       const chunk = names.slice(i, i + 20);
-      const out = await pwsh.run(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${chunk.map(q).join(',')})`), 600000);
+      const cmd = azure
+        ? `Get-PIMAzureResourcePolicy -tenantID ${q(tenantId)} -subscriptionID ${q(sub)} -rolename @(${chunk.map(q).join(',')})`
+        : `Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${chunk.map(q).join(',')})`;
+      const out = await pwsh.run(asJson(cmd), 600000);
       policies.push(...[].concat(JSON.parse(out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l)))));
     }
-    const config = { EntraRoles: { Policies: Object.fromEntries(policies.map((p) => [p.RoleName, policyToConfig(p)])) } };
+    const config = azure
+      ? { AzureRoles: { Policies: Object.fromEntries(policies.map((p) => [p.RoleName, { Scope: `/subscriptions/${sub}`, ...policyToConfig(p) }])) } }
+      : { EntraRoles: { Policies: Object.fromEntries(policies.map((p) => [p.RoleName, policyToConfig(p)])) } };
     const r = propose(config, { live: true });
     let written;
     if (outputPath) {
@@ -284,7 +350,7 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
       written = outputPath;
     }
     const { bestPractices, ...analysis } = r.analysis;
-    const protectedSet = new Set(EASYPIM_PROTECTED_ENTRA);
+    const protectedSet = new Set(azure ? EASYPIM_PROTECTED_AZURE : EASYPIM_PROTECTED_ENTRA);
     const observations = bestPractices.map((b) => ({
       id: b.id,
       what: b.message,
@@ -299,6 +365,7 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
     observations.push(...rawObservations);
     return text({
       rolesAnalysed: names.length,
+      ...(azure ? { subscriptionId: sub } : {}),
       refactoring: {
         kind: 'Behaviour-neutral: same effective settings for every role, fewer definitions. Proven by comparing the effective policy before and after.',
         equivalent: r.equivalent, written, ...analysis, proposedPolicyTemplates: r.config.PolicyTemplates, validation: check(r.config),
@@ -307,7 +374,7 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
       easypimProtectedRoles: { roles: [...protectedSet].filter((n) => names.includes(n)), note: 'EasyPIM Orchestrator refuses to modify these unless -AllowProtectedRoles is used. Reading them is allowed.' },
       trust: {
         nothingWasChanged: true,
-        notAssessed: ['Approver identities and most notification settings (only "approval required but list empty" and "silent activation alert" are checked)', 'Conditional Access and authentication-context content', 'Actual (not just allowed) permanent assignments', 'Azure roles and PIM for Groups', 'Break-glass account design'],
+        notAssessed: ['Approver identities and most notification settings (only "approval required but list empty" and "silent activation alert" are checked)', 'Conditional Access and authentication-context content', 'Actual (not just allowed) permanent assignments', 'PIM for Groups and the other scope (Entra vs Azure) unless analysed separately', 'Break-glass account design'],
         rulesForTheAssistant: 'Report only what is in this output. Do NOT invent target values (durations, approvers, new templates) as if produced by the tool: label any such suggestion as your own opinion. Do not call this a security audit. Any change must be reviewed by a human and checked with a WhatIf plan first.',
       },
     });

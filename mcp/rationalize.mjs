@@ -21,7 +21,7 @@ function entries(cfg) {
   for (const s of SECTIONS) {
     const node = cfg[s]?.Policies;
     if (!isObj(node)) continue;
-    for (const [role, p] of Object.entries(node)) if (isObj(p) && !Object.values(p).some(isObj)) out.push({ section: s, role, path: `/${s}/Policies/${role}`, policy: p });
+    for (const [role, p] of Object.entries(node)) if (isObj(p) && !Object.values(p).some(isObj)) { const { Scope, ...rest } = p; out.push({ section: s, role, path: `/${s}/Policies/${role}`, policy: rest, scope: Scope }); }
   }
   return out;
 }
@@ -115,7 +115,7 @@ export function propose(cfg, opts) {
     let name = g.templateName;
     while (name in next.PolicyTemplates) name += '_x';
     next.PolicyTemplates[name] = g.settings;
-    for (const p of g.appliesTo) { const [, s, , role] = p.split('/'); next[s].Policies[role] = { Template: name }; }
+    for (const p of g.appliesTo) { const [, s, , role] = p.split('/'); const sc = next[s].Policies[role].Scope; next[s].Policies[role] = { Template: name, ...(sc !== undefined ? { Scope: sc } : {}) }; }
   }
   for (const r of a.redundantOverrides) {
     const [, s, , role] = r.path.split('/');
@@ -125,7 +125,7 @@ export function propose(cfg, opts) {
   const tb = cfg.PolicyTemplates ?? {};
   const mismatches = before.filter((b) => {
     const n = after.find((x) => x.path === b.path);
-    return !n || stable(effective(b.policy, tb)) !== stable(effective(n.policy, next.PolicyTemplates));
+    return !n || b.scope !== n.scope || stable(effective(b.policy, tb)) !== stable(effective(n.policy, next.PolicyTemplates));
   }).map((b) => b.path);
   return { config: next, equivalent: mismatches.length === 0, mismatches, analysis: a };
 }
