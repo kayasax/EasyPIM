@@ -28,4 +28,19 @@ assert.equal(clean.findings.length, 0);
 const d = JSON.parse(await call('diff_configs', { pathA: '../tests/validation.json', pathB: '../tests/validation.json' }));
 assert.equal(d.added + d.removed + d.changed, 0);
 console.log('lint/diff assertions passed');
+const std = { ActivationDuration: 'PT2H', ActivationRequirement: 'MultiFactorAuthentication,Justification', ApprovalRequired: false };
+const legacy = { ProtectedUsers: ['9f2aacfc-8c80-41a7-ba07-121e0cb29757'], PolicyTemplates: { Old: { ...std, ActivationDuration: 'PT1H' }, Unused: { ActivationDuration: 'PT9H' } }, EntraRoles: { Policies: {
+  A: { ...std }, B: { ...std }, C: { ...std }, D: { ...std, ActivationDuration: 'PT10H' },
+  'Global Administrator': { ApprovalRequired: false, ActivationDuration: 'PT1H', ActivationRequirement: 'Justification' },
+  E: { Template: 'Old', ActivationDuration: 'PT1H' } } } };
+const rat = JSON.parse(await call('rationalize_config', { json: JSON.stringify(legacy) }));
+assert.equal(rat.equivalent, true);
+assert.equal(rat.duplicateGroups.length, 1);
+assert.equal(rat.duplicateGroups[0].appliesTo.length, 3);
+assert.equal(rat.outliers.length, 2);
+assert.deepEqual(rat.unusedTemplates, ['Unused']);
+assert.equal(rat.redundantOverrides.length, 1);
+assert.ok(rat.bestPractices.some((b) => b.id === 'privileged-no-approval'));
+assert.ok(rat.bestPractices.some((b) => b.id === 'long-activation'));
+console.log('rationalize assertions passed');
 await c.close();
