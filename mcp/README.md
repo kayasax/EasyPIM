@@ -69,3 +69,12 @@ VS Code `mcp.json`:
 ```
 
 Then ask your assistant, for example: "validate C:\Config\pim-config.json", "who has Global Administrator in tenant X?" or "plan this config against my tenant".
+
+## Can I trust the advice?
+
+`analyze_tenant` separates two things on purpose:
+
+- **Refactoring** (templates, outliers): behaviour-neutral, proven by comparing the effective policy of every role before and after.
+- **Observations** (permanent assignments, no MFA, long activation...): deterministic heuristics, not Microsoft requirements and not an audit. Each one lists legitimate exceptions (break-glass accounts, MFA enforced by Conditional Access, shift patterns).
+
+The output also lists what was **not assessed** (approvers, notifications, Conditional Access, real assignments, Azure roles, groups) and flags roles EasyPIM treats as protected. The server is read-only, so nothing is changed. The assistant is told not to invent target values; if it proposes any, treat them as its opinion and review them with a `-WhatIf` plan before applying.
