@@ -148,7 +148,7 @@
       "pattern": "^/(subscriptions|providers/Microsoft\\.Management/managementGroups)/.+"
     },
     "activationRequirement": {
-      "description": "Case-sensitive, comma-separated list of: None, MultiFactorAuthentication, Justification, Ticketing, AuthenticationContext.",
+      "description": "Case-sensitive, comma-separated list of: None, MultiFactorAuthentication, Justification, Ticketing. AuthenticationContext is tolerated but removed with a warning: use AuthenticationContext_Enabled and AuthenticationContext_Value instead.",
       "type": "string",
       "pattern": "^(None|MultiFactorAuthentication|Justification|Ticketing|AuthenticationContext)(,(None|MultiFactorAuthentication|Justification|Ticketing|AuthenticationContext))*$"
     },
