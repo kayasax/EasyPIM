@@ -32,11 +32,11 @@ Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet
 
 | Tool | What it does |
 |---|---|
-| `connect_tenant` / `connection_status` | Device-code sign-in with read scopes only |
+| `connect_tenant` / `connection_status` | Device-code sign-in with read scopes only. `service=graph` (default, Entra roles) or `service=azure` (Azure role policies through ARM, separate sign-in, limited by your own Azure RBAC) |
 | `who_has_role` | Eligible and active assignments, filter by role or user |
 | `resolve_principals` | Object IDs to names (users and groups). With a config path, resolves `ProtectedUsers` and every GUID in the file |
 | `get_role_policy` | Current PIM policy settings of Entra roles |
-| `analyze_tenant` | **No config needed.** Reads the live Entra role policies and finds identical policies that should share a template, outliers, and best-practice gaps (permanent assignments, no MFA, long activation, privileged role without approval). Proposes a template-based config, proven behaviour-neutral. `scope=assigned` (default) covers roles with assignments, `all` every built-in role. `outputPath` writes the proposal to a new file |
+| `analyze_tenant` | **No config needed.** Reads the live Entra role policies and finds identical policies that should share a template, outliers, and best-practice gaps (permanent assignments, no MFA, long activation, privileged role without approval). Proposes a template-based config, proven behaviour-neutral. `kind=entra` (default) or `kind=azure` (one subscription, pass `subscriptionId` when several exist, after `connect_tenant service=azure`). `scope=assigned` (default) covers roles with assignments, `all` every built-in role. `outputPath` writes the proposal to a new file |
 | `export_current_state` | Builds an `EntraRoles.Policies` skeleton from live policies and validates it (core fields only: no notifications or approvers) |
 | `drift` | Config vs live policies (`Test-PIMPolicyDrift`) |
 | `plan` | `Invoke-EasyPIMOrchestrator -WhatIf` on a temporary copy of the config with telemetry off. Nothing is applied |

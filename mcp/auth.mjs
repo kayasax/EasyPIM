@@ -22,7 +22,7 @@ export const authState = () => state;
 const post = async (url, body) => (await fetch(url, { method: 'POST', body: new URLSearchParams(body) })).json();
 const base = (t) => `https://login.microsoftonline.com/${t}/oauth2/v2.0`;
 
-function dpapi(mode, value) {
+export function dpapi(mode, value) {
   const cmd = mode === 'protect'
     ? '[Console]::In.ReadToEnd() | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString'
     : '$s = ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()); [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))';
