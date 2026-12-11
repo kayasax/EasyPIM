@@ -20,6 +20,7 @@ Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet
 |---|---|
 | `connect_tenant` / `connection_status` | Device-code sign-in with read scopes only |
 | `who_has_role` | Eligible and active assignments, filter by role or user |
+| `resolve_principals` | Object IDs to names (users and groups). With a config path, resolves `ProtectedUsers` and every GUID in the file |
 | `get_role_policy` | Current PIM policy settings of Entra roles |
 | `export_current_state` | Builds an `EntraRoles.Policies` skeleton from live policies and validates it (core fields only: no notifications or approvers) |
 | `drift` | Config vs live policies (`Test-PIMPolicyDrift`) |
