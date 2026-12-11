@@ -32,6 +32,7 @@ Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet
 
 | Tool | What it does |
 |---|---|
+| `prepare_assignment_removal` | Never executes. Looks the Entra assignment up live, warns (protected role, group, break-glass name, last assignee) and returns the exact EasyPIM command for you to run |
 | `connect_tenant` / `connection_status` | Device-code sign-in with read scopes only. `service=graph` (default, Entra roles) or `service=azure` (Azure role policies through ARM, separate sign-in, limited by your own Azure RBAC) |
 | `who_has_role` | Eligible and active assignments, filter by role or user |
 | `resolve_principals` | Object IDs to names (users and groups). With a config path, resolves `ProtectedUsers` and every GUID in the file |

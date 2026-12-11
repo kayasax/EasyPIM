@@ -53,6 +53,7 @@ const INSTRUCTIONS = `The user does not know tool names. Map plain language to t
 - "check / clean up / simplify my config": validate_config, lint_config, rationalize_config.
 - "I have no config", "get me started": onboarding, then create_starter_config.
 If a tenant tool says the user is not signed in, do it for them: ask only for the tenant (domain or ID) if unknown, run connect_tenant, show the sign-in code and URL, wait for the user to say done, check connection_status, then continue the original request. Use service=azure for Azure roles.
+- "remove / revoke X from role Y": prepare_assignment_removal. It does not execute anything: show the warnings and the exact command it returns for the user to run. Never answer "blocked, use the portal". For other changes (add, extend), give the matching EasyPIM cmdlet (New-PIMEntraRoleEligibleAssignment etc.) with the parameters filled in from live data, labelled as a command for the user to run.
 Everything is read-only. Report only what the tools return and do not invent target values.`;
 
 const server = new McpServer({ name: 'easypim-orchestrator', version: '0.1.0' }, { instructions: INSTRUCTIONS });
@@ -252,6 +253,41 @@ tenantToolReg('who_has_role', 'List the LIVE Entra role eligible and active assi
   const f = [roleName ? `-rolename ${q(roleName)}` : '', userPrincipalName ? `-userPrincipalName ${q(userPrincipalName)}` : ''].join(' ');
   const expand = `foreach ($x in @($e + $a)) { if ($x.principaltype -like '*group') { $m = @(); $uri = 'v1.0/groups/' + $x.principalid + '/transitiveMembers?$select=displayName,userPrincipalName&$top=100'; while ($uri) { $r = Invoke-MgGraphRequest -Method GET -Uri $uri; $m += @($r.value | ForEach-Object { if ($_.userPrincipalName) { $_.userPrincipalName } else { $_.displayName } }); $uri = $r.'@odata.nextLink' }; $x | Add-Member -NotePropertyName members -NotePropertyValue $m -Force } };`;
   return tenantTool(`$e = @(Get-PIMEntraRoleEligibleAssignment -tenantID ${q(tenantId)} -summary ${f}); $a = @(Get-PIMEntraRoleActiveAssignment -tenantID ${q(tenantId)} -summary ${f}); ${expand} ${asJson('[pscustomobject]@{ eligible = $e; active = $a }')}`);
+});
+
+tenantToolReg('prepare_assignment_removal', 'Prepare (never execute) the EasyPIM command that removes an Entra role assignment. Looks the assignment up live, checks it exists, adds warnings (protected role, group, break-glass name, last assignee) and returns the exact command for the user to run. Use this whenever the user asks to remove or revoke someone from an Entra role.', {
+  tenantId: TID, roleName: z.string(), principal: z.string().describe('UPN, display name or object ID of the assignee'),
+  assignmentType: z.enum(['active', 'eligible']).default('active'),
+  justification: z.string().optional().describe('Reason recorded with the removal'),
+}, async ({ tenantId, roleName, principal, assignmentType, justification }) => {
+  try {
+    await ensureSession();
+    const T = assignmentType === 'active' ? 'Active' : 'Eligible';
+    const out = await pwsh.run(asJson(`@(Get-PIMEntraRole${T}Assignment -tenantID ${q(tenantId)} -summary -rolename ${q(roleName)})`), 300000);
+    const rows = [].concat(JSON.parse(out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l)) ?? '[]'));
+    const p = principal.trim().toLowerCase();
+    const exact = rows.filter((r) => [r.principalid, r.principalname, r.principalEmail].some((v) => v && String(v).toLowerCase() === p));
+    const near = rows.filter((r) => [r.principalname, r.principalEmail].some((v) => v && String(v).toLowerCase().includes(p)));
+    const hit = exact.length ? exact : near;
+    if (hit.length !== 1) return fail(hit.length ? `Several assignments match: ${hit.map((r) => `${r.principalname} (${r.principalid})`).join(', ')}. Ask the user which one.` : `No ${assignmentType} assignment of "${roleName}" matches "${principal}". Current ${assignmentType} assignees: ${rows.map((r) => r.principalname).join(', ') || 'none'}. Nothing to remove.`);
+    const a = hit[0];
+    const warnings = [];
+    if (EASYPIM_PROTECTED_ENTRA.includes(roleName)) warnings.push(`${roleName} is an EasyPIM protected role: double-check this is intended.`);
+    if (/group$/i.test(a.principaltype ?? '')) warnings.push('This is a GROUP assignment: every member of the group loses the role.');
+    if (/break|\bbg\b|emergency|glass/i.test(`${a.principalname} ${a.principalEmail}`)) warnings.push('The name suggests a break-glass account. Removing it can lock you out in an emergency.');
+    if (rows.length === 1) warnings.push(`This is the only ${assignmentType} assignment of ${roleName}: nobody would hold the role this way afterwards.`);
+    if (assignmentType === 'active' && !a.endDateTime) warnings.push('Permanent active assignment: removing it takes effect immediately.');
+    const just = justification ?? `Removed ${a.principalname} from ${roleName}`;
+    const command = `Remove-PIMEntraRole${T}Assignment -tenantID ${q(tenantId)} -principalID ${q(a.principalid)} -rolename ${q(roleName)} -justification ${q(just)}`;
+    return text({
+      nothingWasExecuted: true,
+      willRemove: { role: roleName, type: assignmentType, principal: a.principalname, principalType: a.principaltype, principalId: a.principalid, start: a.startDateTime, end: a.endDateTime ?? 'permanent' },
+      warnings,
+      runThisInPowerShell: [`Connect-MgGraph -TenantId ${q(tenantId)} -Scopes 'RoleManagement.ReadWrite.Directory'`, command],
+      afterwards: 'Ask me to check who has the role again to confirm.',
+      rulesForTheAssistant: 'Show the warnings and the command exactly as returned. Do not say the action was done and do not run it yourself: the user runs it.',
+    });
+  } catch (e) { return fail(String(e.message ?? e)); }
 });
 
 tenantToolReg('get_role_policy', 'Read the LIVE PIM policy settings of Entra roles from the tenant (read-only). Use this, not the config file, to answer what a role is currently set to.', {
