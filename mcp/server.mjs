@@ -235,7 +235,17 @@ tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Polic
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
-tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the tenant (no config file needed): finds identical policies that should share a template, outliers, and best-practice gaps, and proposes a template-based config. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
+const EASYPIM_PROTECTED_ENTRA = ['Global Administrator', 'Privileged Role Administrator', 'Security Administrator', 'User Access Administrator'];
+const OBSERVATION_CONTEXT = {
+  'permanent-active': 'Break-glass or emergency accounts, or service principals that cannot activate. Check the actual assignments before acting.',
+  'permanent-eligible': 'Common for stable admin roles. Many organisations accept it for a small named group and review access periodically.',
+  'no-mfa': 'MFA may be enforced by Conditional Access instead (not read by this tool), so this can be a false positive.',
+  'no-justification': 'Some low-risk roles do not need one. Your policy decides.',
+  'long-activation': 'A long window may match a real shift pattern. Weigh against re-activation friction.',
+  'privileged-no-approval': 'Approval adds a delay and needs available approvers. Without approvers (not read here) it can lock people out.',
+};
+
+tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the tenant (no config file needed): returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
   tenantId: TID,
   scope: z.enum(['assigned', 'all']).default('assigned'),
   outputPath: z.string().optional().describe('Write the proposed template-based config to this NEW file (must not exist)'),
@@ -271,7 +281,29 @@ tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the
       writeFileSync(outputPath, JSON.stringify(r.config, null, 2), { flag: 'wx' });
       written = outputPath;
     }
-    return text({ rolesAnalysed: names.length, equivalent: r.equivalent, written, ...r.analysis, proposedPolicyTemplates: r.config.PolicyTemplates, validation: check(r.config), note: 'Approvers and notification settings are not read, so the proposal covers core policy fields only.' });
+    const { bestPractices, ...analysis } = r.analysis;
+    const protectedSet = new Set(EASYPIM_PROTECTED_ENTRA);
+    const observations = bestPractices.map((b) => ({
+      id: b.id,
+      what: b.message,
+      roles: b.appliesTo.map((p) => p.split('/')[3]),
+      protectedRolesAmongThem: b.appliesTo.map((p) => p.split('/')[3]).filter((n) => protectedSet.has(n)),
+      legitimateReasons: OBSERVATION_CONTEXT[b.id] ?? 'Depends on your risk decisions.',
+    }));
+    return text({
+      rolesAnalysed: names.length,
+      refactoring: {
+        kind: 'Behaviour-neutral: same effective settings for every role, fewer definitions. Proven by comparing the effective policy before and after.',
+        equivalent: r.equivalent, written, ...analysis, proposedPolicyTemplates: r.config.PolicyTemplates, validation: check(r.config),
+      },
+      observations: { kind: 'Heuristic observations to REVIEW, not requirements and not an audit. Each has legitimate exceptions.', items: observations },
+      easypimProtectedRoles: { roles: [...protectedSet].filter((n) => names.includes(n)), note: 'EasyPIM Orchestrator refuses to modify these unless -AllowProtectedRoles is used. Reading them is allowed.' },
+      trust: {
+        nothingWasChanged: true,
+        notAssessed: ['Approvers and notification settings', 'Conditional Access and authentication-context content', 'Actual (not just allowed) permanent assignments', 'Azure roles and PIM for Groups', 'Break-glass account design'],
+        rulesForTheAssistant: 'Report only what is in this output. Do NOT invent target values (durations, approvers, new templates) as if produced by the tool: label any such suggestion as your own opinion. Do not call this a security audit. Any change must be reviewed by a human and checked with a WhatIf plan first.',
+      },
+    });
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
