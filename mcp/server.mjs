@@ -295,6 +295,8 @@ tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Polic
 const EASYPIM_PROTECTED_AZURE = ['Owner', 'User Access Administrator'];
 const EASYPIM_PROTECTED_ENTRA = ['Global Administrator', 'Privileged Role Administrator', 'Security Administrator', 'User Access Administrator'];
 const OBSERVATION_CONTEXT = {
+  'standing-active-assignment': 'Break-glass accounts, service principals or automation that cannot activate, or assignments made before PIM was adopted. Confirm each assignee before acting.',
+  'group-holds-role': 'Role-assignable groups are a normal pattern. Review who can change the group membership, since that controls the role.',
   'permanent-active': 'Break-glass or emergency accounts, or service principals that cannot activate. Check the actual assignments before acting.',
   'permanent-eligible': 'Common for stable admin roles. Many organisations accept it for a small named group and review access periodically.',
   'no-mfa': 'MFA may be enforced by Conditional Access instead (not read by this tool), so this can be a false positive.',
@@ -305,7 +307,66 @@ const OBSERVATION_CONTEXT = {
   'activation-alert-silent': 'Alerts may be sent by other means (SIEM, Entra audit alerts). Notification content beyond this one rule is not analysed.',
 };
 
-tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role policies (Entra roles, or Azure roles with kind=azure) only. Not a general tenant or security analysis. No config file needed. Returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
+const PERM_END = (e) => !e || String(e).startsWith('9999');
+
+// Current assignments as plain facts: one row per schedule instance.
+async function entraAssignments() {
+  const out = await pwsh.run(`
+    $rows = @()
+    foreach ($k in 'eligible','active') {
+      $u = if ($k -eq 'eligible') { 'roleEligibilityScheduleInstances' } else { 'roleAssignmentScheduleInstances' }
+      $uri = 'v1.0/roleManagement/directory/' + $u + '?$expand=principal,roleDefinition&$top=200'
+      while ($uri) {
+        $r = Invoke-MgGraphRequest -Method GET -Uri $uri
+        foreach ($i in $r.value) { $rows += [pscustomobject]@{ kind = $k; role = $i.roleDefinition.displayName; ptype = ($i.principal.'@odata.type' -replace '#microsoft.graph.',''); pname = $i.principal.userPrincipalName; pdisplay = $i.principal.displayName; atype = $i.assignmentType; end = $i.endDateTime } }
+        $uri = $r.'@odata.nextLink'
+      }
+    }
+    ConvertTo-Json -Compress -InputObject @($rows)`, 600000);
+  return JSON.parse(out.split(/\r?\n/).reverse().find((l) => /^\s*\[/.test(l)) ?? '[]').map((r) => ({ ...r, permanent: PERM_END(r.end), name: r.pname || r.pdisplay }));
+}
+
+async function azureAssignments(tenantId, sub) {
+  const token = await getArmToken(tenantId);
+  const rows = [];
+  for (const [kind, k] of [['eligible', 'roleEligibilityScheduleInstances'], ['active', 'roleAssignmentScheduleInstances']]) {
+    let path = `/subscriptions/${sub}/providers/Microsoft.Authorization/${k}?api-version=2020-10-01&$filter=atScope()`;
+    while (path) {
+      const j = await arm(path, token);
+      for (const i of j.value ?? []) {
+        const p = i.properties; const x = p.expandedProperties;
+        rows.push({ kind, role: x?.roleDefinition?.displayName?.trim(), ptype: p.principalType, name: x?.principal?.email || x?.principal?.displayName, atype: p.assignmentType, permanent: PERM_END(p.endDateTime) });
+      }
+      path = j.nextLink ? j.nextLink.replace('https://management.azure.com', '') : null;
+    }
+  }
+  return rows;
+}
+
+// Counts plus two observations about standing (permanent, non-activated) access.
+function summariseAssignments(rows, protectedSet) {
+  const byRole = {};
+  for (const r of rows) {
+    if (!r.role) continue;
+    const s = (byRole[r.role] ??= { eligible: 0, eligiblePermanent: 0, activeActivated: 0, activeDirect: 0, activeDirectPermanent: 0, principalTypes: {} });
+    s.principalTypes[r.ptype] = (s.principalTypes[r.ptype] ?? 0) + 1;
+    if (r.kind === 'eligible') { s.eligible++; if (r.permanent) s.eligiblePermanent++; }
+    else if (r.atype === 'Activated') s.activeActivated++;
+    else { s.activeDirect++; if (r.permanent) s.activeDirectPermanent++; }
+  }
+  const who = (role, f) => rows.filter((r) => r.role === role && f(r)).map((r) => r.name).filter(Boolean).slice(0, 10);
+  const direct = Object.entries(byRole).filter(([, s]) => s.activeDirectPermanent > 0).map(([n]) => n);
+  const groupHeld = Object.entries(byRole).filter(([, s]) => (s.principalTypes.group ?? 0) + (s.principalTypes.Group ?? 0) > 0).map(([n]) => n);
+  const observations = [];
+  if (direct.length) observations.push({ id: 'standing-active-assignment', what: 'These roles have assignees with a permanent ACTIVE assignment that bypasses activation (no just-in-time). Current assignees are listed under assignments.standingActiveAssignees.', roles: direct, legitimateReasons: OBSERVATION_CONTEXT['standing-active-assignment'] });
+  if (groupHeld.length) observations.push({ id: 'group-holds-role', what: 'A group holds these roles, so the real population is the group membership, which this analysis does not list.', roles: groupHeld, legitimateReasons: OBSERVATION_CONTEXT['group-holds-role'] });
+  return {
+    facts: { kind: 'Current assignments, counted from the live tenant. Facts, not judgements.', perRole: byRole, standingActiveAssignees: Object.fromEntries(direct.map((n) => [n, who(n, (r) => r.kind === 'active' && r.atype !== 'Activated' && r.permanent)])) },
+    observations,
+  };
+}
+
+tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role policies AND current assignments (Entra roles, or Azure roles with kind=azure) only. Not a general tenant or security analysis. No config file needed. Returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
   tenantId: TID,
   kind: z.enum(['entra', 'azure']).default('entra').describe('entra = Entra directory roles, azure = Azure RBAC roles of one subscription (needs connect_tenant service=azure)'),
   subscriptionId: z.string().optional().describe('Azure only. Defaults to the single visible subscription.'),
@@ -372,8 +433,12 @@ tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role polici
     flag('approval-no-approvers', 'Approval is required but no approver is listed in the policy. Check who actually approves.', policies.filter((p) => toBool(p.ApprovalRequired) && !String(p.Approvers ?? '').trim()).map((p) => p.RoleName));
     flag('activation-alert-silent', 'Activation alert notification has no default recipient and no extra recipient, so nobody is alerted when this role is activated.', policies.filter((p) => toBool(p.Notification_Activation_Alert_isDefaultRecipientEnabled) === false && !String(p.Notification_Activation_Alert_Recipients ?? '').trim()).map((p) => p.RoleName));
     observations.push(...rawObservations);
+    const items = azure ? await azureAssignments(tenantId, sub) : await entraAssignments();
+    const assignments = summariseAssignments(items, protectedSet);
+    for (const o of assignments.observations) observations.push({ ...o, protectedRolesAmongThem: o.roles.filter((n) => protectedSet.has(n)) });
     return text({
       rolesAnalysed: names.length,
+      assignments: assignments.facts,
       ...(azure ? { subscriptionId: sub } : {}),
       refactoring: {
         kind: 'Behaviour-neutral: same effective settings for every role, fewer definitions. Proven by comparing the effective policy before and after.',
@@ -383,7 +448,7 @@ tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role polici
       easypimProtectedRoles: { roles: [...protectedSet].filter((n) => names.includes(n)), note: 'EasyPIM Orchestrator refuses to modify these unless -AllowProtectedRoles is used. Reading them is allowed.' },
       trust: {
         nothingWasChanged: true,
-        notAssessed: ['Approver identities and most notification settings (only "approval required but list empty" and "silent activation alert" are checked)', 'Conditional Access and authentication-context content', 'Actual (not just allowed) permanent assignments', 'PIM for Groups and the other scope (Entra vs Azure) unless analysed separately', 'Break-glass account design'],
+        notAssessed: ['Approver identities and most notification settings (only "approval required but list empty" and "silent activation alert" are checked)', 'Conditional Access and authentication-context content', 'Whether each assignee is still needed, last sign-in and activation history (only the current assignments are counted)', 'PIM for Groups and the other scope (Entra vs Azure) unless analysed separately', 'Break-glass account design'],
         rulesForTheAssistant: 'Report only what is in this output. Do NOT invent target values (durations, approvers, new templates) as if produced by the tool: label any such suggestion as your own opinion. Do not call this a security audit. Any change must be reviewed by a human and checked with a WhatIf plan first.',
       },
     });
