@@ -36,7 +36,7 @@ Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet
 | `who_has_role` | Eligible and active assignments, filter by role or user |
 | `resolve_principals` | Object IDs to names (users and groups). With a config path, resolves `ProtectedUsers` and every GUID in the file |
 | `get_role_policy` | Current PIM policy settings of Entra roles |
-| `analyze_tenant` | **No config needed.** Reads the live Entra role policies and finds identical policies that should share a template, outliers, and best-practice gaps (permanent assignments, no MFA, long activation, privileged role without approval). Proposes a template-based config, proven behaviour-neutral. `kind=entra` (default) or `kind=azure` (one subscription, pass `subscriptionId` when several exist, after `connect_tenant service=azure`). `scope=assigned` (default) covers roles with assignments, `all` every built-in role. `outputPath` writes the proposal to a new file |
+| `analyze_pim_policies` | **No config needed.** Reads the live Entra role policies and finds identical policies that should share a template, outliers, and best-practice gaps (permanent assignments, no MFA, long activation, privileged role without approval). Proposes a template-based config, proven behaviour-neutral. `kind=entra` (default) or `kind=azure` (one subscription, pass `subscriptionId` when several exist, after `connect_tenant service=azure`). `scope=assigned` (default) covers roles with assignments, `all` every built-in role. `outputPath` writes the proposal to a new file |
 | `export_current_state` | Builds an `EntraRoles.Policies` skeleton from live policies and validates it (core fields only: no notifications or approvers) |
 | `drift` | Config vs live policies (`Test-PIMPolicyDrift`) |
 | `plan` | `Invoke-EasyPIMOrchestrator -WhatIf` on a temporary copy of the config with telemetry off. Nothing is applied |
@@ -72,7 +72,7 @@ Then ask your assistant, for example: "validate C:\Config\pim-config.json", "who
 
 ## Can I trust the advice?
 
-`analyze_tenant` separates two things on purpose:
+`analyze_pim_policies` separates two things on purpose:
 
 - **Refactoring** (templates, outliers): behaviour-neutral, proven by comparing the effective policy of every role before and after.
 - **Observations** (permanent assignments, no MFA, long activation...): deterministic heuristics, not Microsoft requirements and not an audit. Each one lists legitimate exceptions (break-glass accounts, MFA enforced by Conditional Access, shift patterns).

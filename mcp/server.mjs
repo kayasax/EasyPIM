@@ -47,7 +47,8 @@ function check(config) {
 }
 
 const INSTRUCTIONS = `The user does not know tool names. Map plain language to tools yourself and never ask them to name or call a tool.
-- "analyse / audit / review my tenant or PIM settings", "what can I clean up": analyze_tenant (Entra roles by default; kind=azure for Azure roles). It needs no config file.
+- EasyPIM covers ONLY Privileged Identity Management role settings (Entra roles, Azure roles). It is not a general tenant, security, user, app or Conditional Access tool; if another MCP server fits a generic request better, use it.
+- "analyse / review my PIM settings or privileged role policies", "what can I clean up in PIM": analyze_pim_policies (Entra roles by default; kind=azure for Azure roles). It needs no config file. Do not use it for a generic "analyse my tenant" request: ask whether they mean PIM.
 - "who has role X", "what is role X set to": who_has_role, get_role_policy.
 - "check / clean up / simplify my config": validate_config, lint_config, rationalize_config.
 - "I have no config", "get me started": onboarding, then create_starter_config.
@@ -304,7 +305,7 @@ const OBSERVATION_CONTEXT = {
   'activation-alert-silent': 'Alerts may be sent by other means (SIEM, Entra audit alerts). Notification content beyond this one rule is not analysed.',
 };
 
-tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the tenant (no config file needed): returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
+tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role policies (Entra roles, or Azure roles with kind=azure) only. Not a general tenant or security analysis. No config file needed. Returns (1) a behaviour-neutral template refactoring with an equivalence proof, (2) heuristic observations to review (not an audit, each with legitimate exceptions, protected roles flagged), (3) what was NOT assessed. Never invent target values beyond this output. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
   tenantId: TID,
   kind: z.enum(['entra', 'azure']).default('entra').describe('entra = Entra directory roles, azure = Azure RBAC roles of one subscription (needs connect_tenant service=azure)'),
   subscriptionId: z.string().optional().describe('Azure only. Defaults to the single visible subscription.'),
