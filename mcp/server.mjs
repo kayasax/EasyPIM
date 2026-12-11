@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Local, read-only MCP server for EasyPIM Orchestrator configs. No network, no Azure/Graph calls.
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { PwshSession, q } from './pwsh-session.mjs';
+import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -72,4 +74,116 @@ server.tool('explain_mode', 'Explain an Orchestrator mode or switch: delta, init
   return MODES[key] ? text(MODES[key]) : fail(`Unknown. Known: ${Object.keys(MODES).join(', ')}`);
 });
 
+// ---- Tenant tools (read-only Graph scopes, one persistent pwsh session) ----
+const pwsh = new PwshSession();
+const modulePath = (envName, rel, name) => {
+  if (process.env[envName]) return process.env[envName];
+  const p = resolve(here, '..', rel);
+  return existsSync(p) ? p : name;
+};
+const CORE = modulePath('EASYPIM_MODULE_PATH', 'EasyPIM/EasyPIM.psd1', 'EasyPIM');
+const ORCH = modulePath('EASYPIM_ORCHESTRATOR_MODULE_PATH', 'EasyPIM.Orchestrator/EasyPIM.Orchestrator.psd1', 'EasyPIM.Orchestrator');
+let loadedToken = null;
+
+async function ensureSession() {
+  const token = await getToken();
+  if (!token) throw new Error('Not signed in. Call connect_tenant first, complete the device code sign-in, then retry.');
+  const s = { token };
+  if (loadedToken === s.token) return;
+  const out = await pwsh.run(`
+    Import-Module ${q(CORE)} -Force -WarningAction SilentlyContinue
+    Import-Module ${q(ORCH)} -Force -WarningAction SilentlyContinue
+    Connect-MgGraph -AccessToken (ConvertTo-SecureString ${q(s.token)} -AsPlainText -Force) -NoWelcome
+    'ok'`);
+  if (!/ok\s*$/.test(out)) throw new Error(`Session setup failed: ${out.slice(-500)}`);
+  loadedToken = s.token;
+}
+
+const asJson = (expr) => `${expr} | ConvertTo-Json -Depth 8 -Compress`;
+// jsonOnly keeps just the last JSON line, dropping console chatter written by the module.
+async function tenantTool(script, { jsonOnly = false } = {}) {
+  try {
+    await ensureSession();
+    const out = await pwsh.run(script);
+    if (!jsonOnly) return text(out);
+    const line = out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l));
+    return text(line ?? out);
+  } catch (e) { return fail(String(e.message ?? e)); }
+}
+
+const toBool = (v) => (typeof v === 'string' ? v.toLowerCase() === 'true' : !!v);
+const csv = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+// Maps one Get-PIMEntraRolePolicy result to the config key names used by the Orchestrator.
+function policyToConfig(p) {
+  const o = {
+    ActivationDuration: p.ActivationDuration,
+    ActivationRequirement: csv(p.EnablementRules),
+    ActiveAssignmentRequirement: csv(p.ActiveAssignmentRequirement),
+    ApprovalRequired: toBool(p.ApprovalRequired),
+    AllowPermanentEligibleAssignment: toBool(p.AllowPermanentEligibleAssignment),
+    MaximumEligibleAssignmentDuration: p.MaximumEligibleAssignmentDuration,
+    AllowPermanentActiveAssignment: toBool(p.AllowPermanentActiveAssignment),
+    MaximumActiveAssignmentDuration: p.MaximumActiveAssignmentDuration,
+  };
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ''));
+}
+
+server.tool('connect_tenant', 'Start a read-only device-code sign-in to a tenant (Graph read scopes only). Returns a code to enter at the URL. Never use a tenant you are not allowed to read.', { tenantId: z.string().describe('Tenant GUID or domain') }, async ({ tenantId }) => {
+  try {
+    loadedToken = null;
+    const r = await beginDeviceLogin(tenantId);
+    return text(`${r.message}\nWhen done, call connection_status. Scopes requested (read-only): ${READ_SCOPES.join(', ')}`);
+  } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+server.tool('connection_status', 'Report whether the device-code sign-in completed.', {}, async () => {
+  await getToken().catch(() => null);
+  const s = authState();
+  return text({ tenantId: s.tenantId, signedIn: !!s.token, account: s.account, error: s.error, waitingForUser: !s.token && !s.error && !!s.pending });
+});
+
+server.tool('who_has_role', 'List Entra role eligible and active assignments (read-only). Filter by role name and/or user principal name.', {
+  tenantId: z.string(), roleName: z.string().optional(), userPrincipalName: z.string().optional(),
+}, async ({ tenantId, roleName, userPrincipalName }) => {
+  const f = [roleName ? `-rolename ${q(roleName)}` : '', userPrincipalName ? `-userPrincipalName ${q(userPrincipalName)}` : ''].join(' ');
+  return tenantTool(`$e = @(Get-PIMEntraRoleEligibleAssignment -tenantID ${q(tenantId)} -summary ${f}); $a = @(Get-PIMEntraRoleActiveAssignment -tenantID ${q(tenantId)} -summary ${f}); ${asJson('[pscustomobject]@{ eligible = $e; active = $a }')}`);
+});
+
+server.tool('get_role_policy', 'Read the current PIM policy settings of one or more Entra roles (read-only).', {
+  tenantId: z.string(), roleNames: z.array(z.string()).min(1),
+}, async ({ tenantId, roleNames }) => tenantTool(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`), { jsonOnly: true }));
+
+server.tool('drift', 'Compare a config file with the live tenant policies (Test-PIMPolicyDrift, read-only).', {
+  tenantId: z.string(), configPath: z.string(),
+}, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(configPath)} -PassThru`), { jsonOnly: true }));
+
+server.tool('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched.', {
+  tenantId: z.string(), configPath: z.string(),
+  mode: z.enum(['delta', 'initial']).default('delta').describe('initial may list removals of assignments not in the config'),
+  skipAssignments: z.boolean().default(false), skipPolicies: z.boolean().default(false),
+}, async ({ tenantId, configPath, mode, skipAssignments, skipPolicies }) => tenantTool(`
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('easypim-plan-' + [guid]::NewGuid() + '.json')
+  try {
+    $cfg = Get-Content -Raw ${q(configPath)} | ConvertFrom-Json -AsHashtable
+    $cfg['TelemetrySettings'] = @{ ALLOW_TELEMETRY = $false }
+    $cfg | ConvertTo-Json -Depth 20 | Set-Content $tmp -Encoding utf8
+    $ErrorActionPreference = 'Continue'
+    Invoke-EasyPIMOrchestrator -ConfigFilePath $tmp -TenantId ${q(tenantId)} -Mode ${mode} -WhatIf ${skipAssignments ? '-SkipAssignments' : ''} ${skipPolicies ? '-SkipPolicies' : ''} *>&1 | Out-String -Width 300
+  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`));
+
+server.tool('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields, not notifications or approvers.', {
+  tenantId: z.string(), roleNames: z.array(z.string()).min(1).max(30),
+}, async ({ tenantId, roleNames }) => {
+  try {
+    await ensureSession();
+    const out = await pwsh.run(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`));
+    const line = out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l));
+    const list = [].concat(JSON.parse(line));
+    const config = { EntraRoles: { Policies: Object.fromEntries(list.map((p) => [p.RoleName, policyToConfig(p)])) } };
+    return text({ validation: check(config), config });
+  } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+process.on('exit', () => pwsh.stop());
 await server.connect(new StdioServerTransport());

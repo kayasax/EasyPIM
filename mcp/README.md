@@ -1,8 +1,10 @@
 # EasyPIM MCP (prototype)
 
-Local, read-only MCP server that helps an AI client write and check EasyPIM Orchestrator configs. It runs over stdio on your machine: no hosting, no LLM key (your client's model is used), and no Azure or Graph calls.
+Local MCP server that helps an AI client write, check and preview EasyPIM Orchestrator configs. It runs over stdio on your machine: no hosting and no LLM key (your client's model is used). Everything is **read-only**: no tool changes your tenant.
 
 ## Tools
+
+Offline (no tenant access):
 
 | Tool | What it does |
 |---|---|
@@ -10,14 +12,32 @@ Local, read-only MCP server that helps an AI client write and check EasyPIM Orch
 | `summarize_config` | Counts policies, assignments and legacy sections in a config |
 | `explain_mode` | Explains `delta`, `initial`, `whatif`, `skipassignments`, `skippolicies`, `skipcleanup` |
 
-Not included yet: `plan` / `drift` (these need tenant access and are deliberately out of scope for the prototype).
+Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet):
+
+| Tool | What it does |
+|---|---|
+| `connect_tenant` / `connection_status` | Device-code sign-in with read scopes only |
+| `who_has_role` | Eligible and active assignments, filter by role or user |
+| `get_role_policy` | Current PIM policy settings of Entra roles |
+| `export_current_state` | Builds an `EntraRoles.Policies` skeleton from live policies and validates it (core fields only: no notifications or approvers) |
+| `drift` | Config vs live policies (`Test-PIMPolicyDrift`) |
+| `plan` | `Invoke-EasyPIMOrchestrator -WhatIf` on a temporary copy of the config with telemetry off. Nothing is applied |
+
+## Sign-in and safety
+
+- Requires PowerShell 7 (`pwsh`) and the EasyPIM modules (the repo copies are used when present, otherwise the installed ones; override with `EASYPIM_MODULE_PATH` and `EASYPIM_ORCHESTRATOR_MODULE_PATH`).
+- `connect_tenant` asks only for `RoleManagement.Read.Directory`, `RoleManagementPolicy.Read.Directory`, `User.ReadBasic.All` and `Group.Read.All`.
+- A refresh token is cached in `~/.easypim-mcp`, encrypted with Windows DPAPI (current user only), so you stay signed in across restarts. Delete that folder to sign out. On other platforms the sign-in is kept in memory only.
+- There is no `apply` tool. Applying changes stays a deliberate step you run yourself with the Orchestrator.
+- `plan` with `mode: initial` shows what cleanup would remove: read it before running the real thing.
+- `plan` and `drift` also use any existing Azure PowerShell login for Azure role sections; they stay WhatIf or read-only there too.
 
 ## Run
 
 ```powershell
 cd mcp
 npm install
-npm test        # smoke test through a real MCP client
+npm test        # smoke test of the offline tools through a real MCP client
 ```
 
 VS Code `mcp.json`:
@@ -30,4 +50,4 @@ VS Code `mcp.json`:
 }
 ```
 
-Then ask your assistant, for example: "validate C:\Config\pim-config.json" or "what does initial mode do?".
+Then ask your assistant, for example: "validate C:\Config\pim-config.json", "who has Global Administrator in tenant X?" or "plan this config against my tenant".
