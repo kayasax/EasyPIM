@@ -246,11 +246,12 @@ server.tool('connection_status', 'Report whether the device-code sign-ins (graph
   return text({ tenantId: s.tenantId, signedIn: !!s.token, account: s.account, error: s.error, waitingForUser: !s.token && !s.error && !!s.pending, azure: { signedIn: !!a.token, tenantId: a.tenantId, error: a.error, waitingForUser: !a.token && !a.error && !!a.pending } });
 });
 
-tenantToolReg('who_has_role', 'List the LIVE Entra role eligible and active assignments from the tenant (read-only). Filter by role name and/or user principal name.', {
+tenantToolReg('who_has_role', 'List the LIVE Entra role eligible and active assignments from the tenant (read-only). Groups are expanded to their (transitive) members in `members`. Filter by role name and/or user principal name.', {
   tenantId: TID, roleName: z.string().optional(), userPrincipalName: z.string().optional(),
 }, async ({ tenantId, roleName, userPrincipalName }) => {
   const f = [roleName ? `-rolename ${q(roleName)}` : '', userPrincipalName ? `-userPrincipalName ${q(userPrincipalName)}` : ''].join(' ');
-  return tenantTool(`$e = @(Get-PIMEntraRoleEligibleAssignment -tenantID ${q(tenantId)} -summary ${f}); $a = @(Get-PIMEntraRoleActiveAssignment -tenantID ${q(tenantId)} -summary ${f}); ${asJson('[pscustomobject]@{ eligible = $e; active = $a }')}`);
+  const expand = `foreach ($x in @($e + $a)) { if ($x.principaltype -like '*group') { $m = @(); $uri = 'v1.0/groups/' + $x.principalid + '/transitiveMembers?$select=displayName,userPrincipalName&$top=100'; while ($uri) { $r = Invoke-MgGraphRequest -Method GET -Uri $uri; $m += @($r.value | ForEach-Object { if ($_.userPrincipalName) { $_.userPrincipalName } else { $_.displayName } }); $uri = $r.'@odata.nextLink' }; $x | Add-Member -NotePropertyName members -NotePropertyValue $m -Force } };`;
+  return tenantTool(`$e = @(Get-PIMEntraRoleEligibleAssignment -tenantID ${q(tenantId)} -summary ${f}); $a = @(Get-PIMEntraRoleActiveAssignment -tenantID ${q(tenantId)} -summary ${f}); ${expand} ${asJson('[pscustomobject]@{ eligible = $e; active = $a }')}`);
 });
 
 tenantToolReg('get_role_policy', 'Read the LIVE PIM policy settings of Entra roles from the tenant (read-only). Use this, not the config file, to answer what a role is currently set to.', {
