@@ -196,5 +196,31 @@ server.tool('export_current_state', 'Build a config skeleton (EntraRoles.Policie
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
+server.tool('resolve_principals', 'Resolve Entra object IDs to names (users and groups, read-only). Give ids, or a config path to resolve ProtectedUsers and every GUID found in the config.', {
+  tenantId: z.string(), ids: z.array(z.string()).optional(), configPath: z.string().optional(),
+}, async ({ tenantId, ids, configPath }) => {
+  try {
+    const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+    const one = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const found = new Set((ids ?? []).filter((i) => one.test(i)).map((i) => i.toLowerCase()));
+    const protectedIds = new Set();
+    if (configPath) {
+      const cfg = load({ path: configPath });
+      for (const m of JSON.stringify(cfg).match(guid) ?? []) found.add(m.toLowerCase());
+      for (const m of JSON.stringify(cfg.ProtectedUsers ?? []).match(guid) ?? []) protectedIds.add(m.toLowerCase());
+    }
+    const all = [...found].slice(0, 100);
+    if (!all.length) return fail('No object IDs to resolve.');
+    await ensureSession();
+    const out = await pwsh.run(`
+      $r = Invoke-MgGraphRequest -Method POST -Uri 'v1.0/directoryObjects/getByIds' -Body (@{ ids = @(${all.map(q).join(',')}); types = @('user','group') } | ConvertTo-Json) -ContentType 'application/json'
+      @($r.value | ForEach-Object { [pscustomobject]@{ id = $_.id; type = ($_.'@odata.type' -replace '#microsoft.graph.',''); displayName = $_.displayName; userPrincipalName = $_.userPrincipalName } }) | ConvertTo-Json -Compress -AsArray`);
+    const line = out.split(/\r?\n/).reverse().find((l) => /^\s*\[/.test(l));
+    const byId = new Map(JSON.parse(line ?? '[]').map((r) => [r.id.toLowerCase(), r]));
+    const rows = all.map((id) => ({ id, protected: protectedIds.has(id), ...(byId.get(id) ?? { type: 'not found', note: 'not a user or group (service principal, deleted or wrong tenant)' }) }));
+    return text(rows);
+  } catch (e) { return fail(String(e.message ?? e)); }
+});
+
 process.on('exit', () => pwsh.stop());
 await server.connect(new StdioServerTransport());
