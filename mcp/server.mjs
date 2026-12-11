@@ -2,6 +2,7 @@
 // Local, read-only MCP server for EasyPIM Orchestrator configs. No network, no Azure/Graph calls.
 import { readFileSync, existsSync } from 'node:fs';
 import { PwshSession, q } from './pwsh-session.mjs';
+import { lintConfig, diffConfigs } from './lint.mjs';
 import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -72,6 +73,16 @@ server.tool('summarize_config', 'Summarize what an Orchestrator config would man
 server.tool('explain_mode', 'Explain an Orchestrator mode or switch: delta, initial, whatif, skipassignments, skippolicies, skipcleanup.', { name: z.string() }, async ({ name }) => {
   const key = name.toLowerCase().replace(/^-/, '');
   return MODES[key] ? text(MODES[key]) : fail(`Unknown. Known: ${Object.keys(MODES).join(', ')}`);
+});
+
+server.tool('lint_config', 'Check business rules the schema cannot express: undefined templates, ApprovalRequired without Approvers, AuthenticationContext misuse, missing ProtectedUsers, legacy sections.', source, async (a) => {
+  try { return text(lintConfig(load(a))); } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+server.tool('diff_configs', 'Show what differs between two configs (added, removed, changed paths).', {
+  pathA: z.string(), pathB: z.string(),
+}, async ({ pathA, pathB }) => {
+  try { return text(diffConfigs(load({ path: pathA }), load({ path: pathB }))); } catch (e) { return fail(String(e.message ?? e)); }
 });
 
 // ---- Tenant tools (read-only Graph scopes, one persistent pwsh session) ----

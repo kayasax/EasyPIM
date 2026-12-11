@@ -11,6 +11,8 @@ Offline (no tenant access):
 | `validate_config` | Validates a config (`path` or `json`) against `docs/schema/pim-configuration.schema.json` |
 | `summarize_config` | Counts policies, assignments and legacy sections in a config |
 | `explain_mode` | Explains `delta`, `initial`, `whatif`, `skipassignments`, `skippolicies`, `skipcleanup` |
+| `lint_config` | Business rules the schema cannot express: undefined templates, `ApprovalRequired` without `Approvers`, `AuthenticationContext` in `ActivationRequirement`, missing `ProtectedUsers`, legacy sections |
+| `diff_configs` | Added, removed and changed paths between two config files |
 
 Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet):
 
