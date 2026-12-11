@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { PwshSession, q } from './pwsh-session.mjs';
 import { lintConfig, diffConfigs } from './lint.mjs';
+import { propose } from './rationalize.mjs';
 import { loadSettings, saveSettings, pickConfigPath, SETTINGS_PATH } from './settings.mjs';
 import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +87,23 @@ server.tool('diff_configs', 'Show what differs between two configs (added, remov
   pathA: z.string(), pathB: z.string(),
 }, async ({ pathA, pathB }) => {
   try { return text(diffConfigs(load({ path: pathA }), load({ path: pathB }))); } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+server.tool('rationalize_config', 'For a grown or inherited config: finds duplicated inline policies to merge into templates, outliers that differ by 1-2 settings, redundant overrides, unused templates and best-practice gaps. Returns a proposed template-based refactor and proves it is behaviour-neutral (same effective policy for every role). Never edits your file: pass outputPath to write the proposal to a NEW file.', {
+  ...source, outputPath: z.string().optional().describe('Write the proposed config here (must not exist)'),
+}, async ({ outputPath, ...a }) => {
+  try {
+    const r = propose(load(a));
+    let written;
+    if (outputPath) {
+      if (existsSync(outputPath)) return fail(`Refusing to overwrite ${outputPath}.`);
+      if (!r.equivalent) return fail({ message: 'Proposal is not behaviour-neutral, nothing written.', mismatches: r.mismatches });
+      mkdirSync(dirname(outputPath), { recursive: true });
+      writeFileSync(outputPath, JSON.stringify(r.config, null, 2), { flag: 'wx' });
+      written = outputPath;
+    }
+    return text({ equivalent: r.equivalent, mismatches: r.mismatches, written, ...r.analysis, proposedPolicyTemplates: r.config.PolicyTemplates, proposedConfig: outputPath ? undefined : r.config, validation: check(r.config) });
+  } catch (e) { return fail(String(e.message ?? e)); }
 });
 
 // ---- Tenant tools (read-only Graph scopes, one persistent pwsh session) ----
@@ -261,7 +279,7 @@ server.tool('onboarding', 'Guided first-run setup. Reports what is ready (module
     const steps = [
       { step: 'modules', done: modulesOk, detail: modulesOk ? 'EasyPIM and EasyPIM.Orchestrator found' : 'Install: Install-Module EasyPIM, EasyPIM.Orchestrator -Scope CurrentUser' },
       { step: 'sign-in', done: !!auth.token, detail: auth.token ? `Signed in to ${auth.tenantId} as ${auth.account ?? 'unknown'}` : 'Ask the user for the tenant (GUID or domain), then call connect_tenant and show the device code' },
-      { step: 'config', done: configOk, detail: configOk ? `Default config: ${saved}` : 'No config yet. If the user has one, call onboarding with configPath. Otherwise call create_starter_config to build one from the live tenant' },
+      { step: 'config', done: configOk, detail: configOk ? `Default config: ${saved}` : 'No config yet. If the user has one, call onboarding with configPath, then offer rationalize_config (an old config usually has duplicated policies that templates would simplify). Otherwise call create_starter_config to build one from the live tenant' },
     ];
     const next = steps.find((s) => !s.done);
     return text({ guide: ONBOARDING_GUIDE, settingsFile: SETTINGS_PATH, steps, next: next ? next.step : 'ready: suggest lint_config, drift, then plan' });

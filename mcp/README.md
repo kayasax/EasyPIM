@@ -26,6 +26,7 @@ Offline (no tenant access):
 | `explain_mode` | Explains `delta`, `initial`, `whatif`, `skipassignments`, `skippolicies`, `skipcleanup` |
 | `lint_config` | Business rules the schema cannot express: undefined templates, `ApprovalRequired` without `Approvers`, `AuthenticationContext` in `ActivationRequirement`, missing `ProtectedUsers`, legacy sections |
 | `diff_configs` | Added, removed and changed paths between two config files |
+| `rationalize_config` | For grown or inherited configs: duplicated inline policies to merge into templates, outliers (differ by 1-2 settings), redundant overrides, unused templates, best-practice gaps (long activation, no MFA, permanent assignments, privileged roles without approval). Proposes a template-based refactor and proves it is behaviour-neutral (same effective policy per role). Never edits your file, `outputPath` writes a new one. Scope: `<Section>.Policies` keyed by role, not nested scopes or `Approvers` |
 
 Tenant-aware (read-only, Entra roles; Azure roles and groups are not covered yet):
 
