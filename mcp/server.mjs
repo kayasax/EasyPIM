@@ -122,6 +122,17 @@ async function tenantTool(script, { jsonOnly = false } = {}) {
   } catch (e) { return fail(String(e.message ?? e)); }
 }
 
+const TID = z.string().optional().describe('Tenant GUID or domain. Defaults to the tenant you are signed in to (see connection_status).');
+// Fills in the signed-in tenant when the caller does not pass one, so the model never has to guess it.
+function tenantToolReg(name, desc, shape, handler) {
+  server.tool(name, desc, shape, async (args) => {
+    await getToken().catch(() => null);
+    const tenantId = args.tenantId ?? authState().tenantId;
+    if (!tenantId) return fail('Not signed in. Call connect_tenant first.');
+    return handler({ ...args, tenantId });
+  });
+}
+
 const toBool = (v) => (typeof v === 'string' ? v.toLowerCase() === 'true' : !!v);
 const csv = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -154,23 +165,23 @@ server.tool('connection_status', 'Report whether the device-code sign-in complet
   return text({ tenantId: s.tenantId, signedIn: !!s.token, account: s.account, error: s.error, waitingForUser: !s.token && !s.error && !!s.pending });
 });
 
-server.tool('who_has_role', 'List Entra role eligible and active assignments (read-only). Filter by role name and/or user principal name.', {
-  tenantId: z.string(), roleName: z.string().optional(), userPrincipalName: z.string().optional(),
+tenantToolReg('who_has_role', 'List the LIVE Entra role eligible and active assignments from the tenant (read-only). Filter by role name and/or user principal name.', {
+  tenantId: TID, roleName: z.string().optional(), userPrincipalName: z.string().optional(),
 }, async ({ tenantId, roleName, userPrincipalName }) => {
   const f = [roleName ? `-rolename ${q(roleName)}` : '', userPrincipalName ? `-userPrincipalName ${q(userPrincipalName)}` : ''].join(' ');
   return tenantTool(`$e = @(Get-PIMEntraRoleEligibleAssignment -tenantID ${q(tenantId)} -summary ${f}); $a = @(Get-PIMEntraRoleActiveAssignment -tenantID ${q(tenantId)} -summary ${f}); ${asJson('[pscustomobject]@{ eligible = $e; active = $a }')}`);
 });
 
-server.tool('get_role_policy', 'Read the current PIM policy settings of one or more Entra roles (read-only).', {
-  tenantId: z.string(), roleNames: z.array(z.string()).min(1),
+tenantToolReg('get_role_policy', 'Read the LIVE PIM policy settings of Entra roles from the tenant (read-only). Use this, not the config file, to answer what a role is currently set to.', {
+  tenantId: TID, roleNames: z.array(z.string()).min(1),
 }, async ({ tenantId, roleNames }) => tenantTool(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`), { jsonOnly: true }));
 
-server.tool('drift', 'Compare a config file with the live tenant policies (Test-PIMPolicyDrift, read-only).', {
-  tenantId: z.string(), configPath: z.string(),
+tenantToolReg('drift', 'Compare a config file with the live tenant policies (Test-PIMPolicyDrift, read-only).', {
+  tenantId: TID, configPath: z.string(),
 }, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(configPath)} -PassThru`), { jsonOnly: true }));
 
-server.tool('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched.', {
-  tenantId: z.string(), configPath: z.string(),
+tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched.', {
+  tenantId: TID, configPath: z.string(),
   mode: z.enum(['delta', 'initial']).default('delta').describe('initial may list removals of assignments not in the config'),
   skipAssignments: z.boolean().default(false), skipPolicies: z.boolean().default(false),
 }, async ({ tenantId, configPath, mode, skipAssignments, skipPolicies }) => tenantTool(`
@@ -183,8 +194,8 @@ server.tool('plan', 'Preview what the Orchestrator would change (WhatIf, nothing
     Invoke-EasyPIMOrchestrator -ConfigFilePath $tmp -TenantId ${q(tenantId)} -Mode ${mode} -WhatIf ${skipAssignments ? '-SkipAssignments' : ''} ${skipPolicies ? '-SkipPolicies' : ''} *>&1 | Out-String -Width 300
   } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`));
 
-server.tool('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields, not notifications or approvers.', {
-  tenantId: z.string(), roleNames: z.array(z.string()).min(1).max(30),
+tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields, not notifications or approvers.', {
+  tenantId: TID, roleNames: z.array(z.string()).min(1).max(30),
 }, async ({ tenantId, roleNames }) => {
   try {
     await ensureSession();
@@ -196,8 +207,8 @@ server.tool('export_current_state', 'Build a config skeleton (EntraRoles.Policie
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
-server.tool('resolve_principals', 'Resolve Entra object IDs to names (users and groups, read-only). Give ids, or a config path to resolve ProtectedUsers and every GUID found in the config.', {
-  tenantId: z.string(), ids: z.array(z.string()).optional(), configPath: z.string().optional(),
+tenantToolReg('resolve_principals', 'Resolve Entra object IDs to names (users and groups, read-only). Give ids, or a config path to resolve ProtectedUsers and every GUID found in the config.', {
+  tenantId: TID, ids: z.array(z.string()).optional(), configPath: z.string().optional(),
 }, async ({ tenantId, ids, configPath }) => {
   try {
     const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
