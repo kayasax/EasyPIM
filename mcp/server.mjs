@@ -164,6 +164,8 @@ function policyToConfig(p) {
     ActivationDuration: p.ActivationDuration,
     ActivationRequirement: csv(p.EnablementRules),
     ActiveAssignmentRequirement: csv(p.ActiveAssignmentRequirement),
+    AuthenticationContext_Enabled: toBool(p.AuthenticationContext_Enabled) ? true : undefined,
+    AuthenticationContext_Value: toBool(p.AuthenticationContext_Enabled) ? csv(p.AuthenticationContext_Value) : undefined,
     ApprovalRequired: toBool(p.ApprovalRequired),
     AllowPermanentEligibleAssignment: toBool(p.AllowPermanentEligibleAssignment),
     MaximumEligibleAssignmentDuration: p.MaximumEligibleAssignmentDuration,
@@ -230,6 +232,46 @@ tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Polic
     const list = [].concat(JSON.parse(line));
     const config = { EntraRoles: { Policies: Object.fromEntries(list.map((p) => [p.RoleName, policyToConfig(p)])) } };
     return text({ validation: check(config), config });
+  } catch (e) { return fail(String(e.message ?? e)); }
+});
+
+tenantToolReg('analyze_tenant', 'Analyse the LIVE Entra role PIM policies of the tenant (no config file needed): finds identical policies that should share a template, outliers, and best-practice gaps, and proposes a template-based config. Read-only. By default covers roles that have assignments; scope=all covers every built-in role (slower).', {
+  tenantId: TID,
+  scope: z.enum(['assigned', 'all']).default('assigned'),
+  outputPath: z.string().optional().describe('Write the proposed template-based config to this NEW file (must not exist)'),
+}, async ({ tenantId, scope, outputPath }) => {
+  try {
+    if (outputPath && existsSync(outputPath)) return fail(`Refusing to overwrite ${outputPath}.`);
+    await ensureSession();
+    const listOut = await pwsh.run(`
+      $defs = (Invoke-MgGraphRequest -Method GET -Uri "v1.0/roleManagement/directory/roleDefinitions").value
+      $names = @($defs | Where-Object { $_.isBuiltIn } | ForEach-Object { $_.displayName })
+      ${scope === 'assigned' ? `
+      $ids = @()
+      foreach ($u in 'roleEligibilityScheduleInstances','roleAssignmentScheduleInstances') {
+        $r = Invoke-MgGraphRequest -Method GET -Uri "v1.0/roleManagement/directory/$u"
+        $ids += @($r.value | ForEach-Object { $_.roleDefinitionId })
+      }
+      $ids = $ids | Select-Object -Unique
+      $names = @($defs | Where-Object { $_.isBuiltIn -and $ids -contains $_.id } | ForEach-Object { $_.displayName })` : ''}
+      ConvertTo-Json -Compress -InputObject @($names)`);
+    const names = JSON.parse(listOut.split(/\r?\n/).reverse().find((l) => /^\s*\[/.test(l)) ?? '[]');
+    if (!names.length) return fail('No roles found to analyse.');
+    const policies = [];
+    for (let i = 0; i < names.length; i += 20) {
+      const chunk = names.slice(i, i + 20);
+      const out = await pwsh.run(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${chunk.map(q).join(',')})`), 600000);
+      policies.push(...[].concat(JSON.parse(out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l)))));
+    }
+    const config = { EntraRoles: { Policies: Object.fromEntries(policies.map((p) => [p.RoleName, policyToConfig(p)])) } };
+    const r = propose(config, { live: true });
+    let written;
+    if (outputPath) {
+      mkdirSync(dirname(outputPath), { recursive: true });
+      writeFileSync(outputPath, JSON.stringify(r.config, null, 2), { flag: 'wx' });
+      written = outputPath;
+    }
+    return text({ rolesAnalysed: names.length, equivalent: r.equivalent, written, ...r.analysis, proposedPolicyTemplates: r.config.PolicyTemplates, validation: check(r.config), note: 'Approvers and notification settings are not read, so the proposal covers core policy fields only.' });
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 

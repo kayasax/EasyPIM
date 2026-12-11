@@ -32,13 +32,13 @@ const hours = (d) => {
 };
 const has = (req, word) => new RegExp(word, 'i').test(String(req ?? ''));
 
-function suggestions(path, role, e) {
+function suggestions(path, role, e, live) {
   const s = [];
   const add = (id, message) => s.push({ id, path, message });
   const act = hours(e.ActivationDuration);
-  if (act !== null && act > 8) add('long-activation', `ActivationDuration ${e.ActivationDuration} is long. Common guidance is a short window (8 hours or less), users can re-activate.`);
-  if (e.ActivationRequirement !== undefined && !has(e.ActivationRequirement, 'MultiFactorAuthentication') && !e.AuthenticationContext_Enabled) add('no-mfa', 'Activation does not require MFA (nor an authentication context).');
-  if (e.ActivationRequirement !== undefined && !has(e.ActivationRequirement, 'Justification')) add('no-justification', 'Activation does not require a justification.');
+  if (act !== null && act > 8) add('long-activation', 'ActivationDuration is longer than 8 hours. Common guidance is a short window, users can re-activate.');
+  if ((live || e.ActivationRequirement !== undefined) && !has(e.ActivationRequirement, 'MultiFactorAuthentication') && !e.AuthenticationContext_Enabled) add('no-mfa', 'Activation does not require MFA (nor an authentication context).');
+  if ((live || e.ActivationRequirement !== undefined) && !has(e.ActivationRequirement, 'Justification')) add('no-justification', 'Activation does not require a justification.');
   if (e.AllowPermanentEligibleAssignment === true) add('permanent-eligible', 'Permanent eligible assignments are allowed. Time-bound eligibility forces periodic review.');
   if (e.AllowPermanentActiveAssignment === true) add('permanent-active', 'Permanent active assignments are allowed, which bypasses just-in-time activation.');
   if (PRIVILEGED.includes(role) && e.ApprovalRequired === false) add('privileged-no-approval', `${role} activates without approval. Consider approval or at least MFA plus a short window.`);
@@ -50,7 +50,7 @@ const tplName = (e, n) => {
   return `Tpl_${dur}_${e.ApprovalRequired === true ? 'Approval' : 'NoApproval'}_${n}`;
 };
 
-export function analyze(cfg) {
+export function analyze(cfg, { live = false } = {}) {
   const templates = isObj(cfg.PolicyTemplates) ? cfg.PolicyTemplates : {};
   const list = entries(cfg).map((x) => ({ ...x, eff: effective(x.policy, templates) }));
 
@@ -90,9 +90,11 @@ export function analyze(cfg) {
     }
   }
 
-  const bestPractices = list.flatMap((x) => suggestions(x.path, x.role, x.eff));
-  const byId = {};
-  for (const b of bestPractices) byId[b.id] = (byId[b.id] ?? 0) + 1;
+  const flat = list.flatMap((x) => suggestions(x.path, x.role, x.eff, live));
+  const grouped = new Map();
+  for (const b of flat) { const g = grouped.get(b.id) ?? { id: b.id, message: b.message, appliesTo: [] }; g.appliesTo.push(b.path); grouped.set(b.id, g); }
+  const bestPractices = [...grouped.values()].sort((a, b) => b.appliesTo.length - a.appliesTo.length);
+  const byId = Object.fromEntries(bestPractices.map((g) => [g.id, g.appliesTo.length]));
 
   const inline = list.filter((x) => !x.policy.Template).length;
   const afterInline = inline - duplicateGroups.reduce((n, g) => n + g.appliesTo.length, 0);
@@ -105,8 +107,8 @@ export function analyze(cfg) {
 
 // Builds the refactored config (new templates, duplicates replaced by a Template reference, redundant overrides dropped)
 // and proves the effective policy of every entry is unchanged.
-export function propose(cfg) {
-  const a = analyze(cfg);
+export function propose(cfg, opts) {
+  const a = analyze(cfg, opts);
   const next = structuredClone(cfg);
   next.PolicyTemplates = { ...(next.PolicyTemplates ?? {}) };
   for (const g of a.duplicateGroups) {
