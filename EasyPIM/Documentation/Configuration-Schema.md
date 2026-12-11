@@ -35,7 +35,7 @@ Policy templates allow reusable policy configurations across multiple roles.
     "TemplateName": {
       "ActivationDuration": "string (ISO 8601 duration, e.g., 'PT2H')",
       "ActivationRequirement": "string (comma-separated: 'MultiFactorAuthentication', 'Justification')",
-  // Accepted values (case-sensitive): "None", "MultiFactorAuthentication", "Justification", "Ticketing", "AuthenticationContext"
+  // Accepted values (case-sensitive): "None", "MultiFactorAuthentication", "Justification", "Ticketing"
   // Multiple values must be comma-separated with exact casing
       "ApprovalRequired": "boolean",
       "AllowPermanentEligibility": "boolean",
@@ -253,8 +253,7 @@ Inline role policy objects accept the same properties as templates (ActivationDu
   - MultiFactorAuthentication
   - Justification
   - Ticketing
-  - AuthenticationContext
-- You can combine multiple values separated by commas, for example: "MultiFactorAuthentication,Justification"
+- You can combine multiple values separated by commas, for example: "MultiFactorAuthentication,Justification"`n- `AuthenticationContext` is not a real requirement value: it is controlled by `AuthenticationContext_Enabled` and `AuthenticationContext_Value`. If you put it in `ActivationRequirement` the orchestrator tolerates it, removes it automatically and logs a warning (the schema accepts it for that reason). When Authentication Context is enabled, `MultiFactorAuthentication` is also removed automatically (MfaAndAcrsConflict).
 
 - **Format**: `12345678-1234-1234-1234-123456789012`
 - **Source**: Azure AD portal, PowerShell (`Get-AzADUser`, `Get-AzADGroup`), Graph API
