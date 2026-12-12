@@ -21,7 +21,7 @@ function entries(cfg) {
   for (const s of SECTIONS) {
     const node = cfg[s]?.Policies;
     if (!isObj(node)) continue;
-    for (const [role, p] of Object.entries(node)) if (isObj(p) && !Object.values(p).some(isObj)) { const { Scope, ...rest } = p; out.push({ section: s, role, path: `/${s}/Policies/${role}`, policy: rest, scope: Scope }); }
+    for (const [role, p] of Object.entries(node)) if (isObj(p) && !Object.values(p).some((v) => isObj(v) && !Array.isArray(v))) { const { Scope, ...rest } = p; out.push({ section: s, role, path: `/${s}/Policies/${role}`, policy: rest, scope: Scope }); }
   }
   return out;
 }
