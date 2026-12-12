@@ -673,6 +673,10 @@ tenantToolReg('create_starter_config', 'Create a first pim-config.json from the 
   } catch (e) { return fail(String(e.message ?? e)); }
 }, { slow: true });
 
+server.prompt('easypim', 'Start here: what can EasyPIM MCP do for me?', async () => ({
+  messages: [{ role: 'user', content: { type: 'text', text: 'I use EasyPIM. Call the onboarding tool first and tell me in one line what is ready. Then offer me this menu in my language and wait for my choice: (1) analyse my tenant PIM policies and assignments, (2) migrate an inherited tenant to a clean EasyPIM config, (3) check drift between my config and the tenant, (4) who has a given role, (5) validate or clean up a config file. Keep each answer short and always propose the next step.' } }],
+}));
+
 server.prompt('onboarding', 'Set up EasyPIM MCP step by step', async () => ({
   messages: [{ role: 'user', content: { type: 'text', text: 'Help me get started with EasyPIM. Call the onboarding tool and guide me one step at a time.' } }],
 }));
