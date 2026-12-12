@@ -39,6 +39,14 @@ export class PwshSession {
   }
 
   run(script, timeoutMs = 180000) {
+    // Commands run one at a time; the timeout starts when the command actually starts, not while it waits in line.
+    const go = () => this.runNow(script, timeoutMs);
+    const p = (this.tail ?? Promise.resolve()).then(go, go);
+    this.tail = p.catch(() => {});
+    return p;
+  }
+
+  runNow(script, timeoutMs) {
     this.start();
     const id = randomUUID();
     return new Promise((resolve, reject) => {
