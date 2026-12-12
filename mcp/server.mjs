@@ -185,10 +185,11 @@ async function azureRoleNames(tenantId, subscriptionId, wanted) {
   return { names: [...names], subscriptionId: sub };
 }
 // jsonOnly keeps just the last JSON line, dropping console chatter written by the module.
-async function tenantTool(script, { jsonOnly = false } = {}) {
+async function tenantTool(script, { jsonOnly = false, timeoutMs, post } = {}) {
   try {
     await ensureSession();
-    const out = await pwsh.run(script);
+    const out = await pwsh.run(script, timeoutMs);
+    if (post) return text(post(out));
     if (!jsonOnly) return text(out);
     const line = out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l));
     return text(line ?? out);
@@ -211,6 +212,14 @@ const toBool = (v) => (typeof v === 'string' ? v.toLowerCase() === 'true' : !!v)
 const csv = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
 // Maps one Get-PIMEntraRolePolicy result to the config key names used by the Orchestrator.
+// The module returns Approvers as a stringified list: @{"id"="...";"description"="...";"userType"="group"},
+function parseApprovers(v) {
+  if (!v) return undefined;
+  const items = Array.isArray(v) ? v : [...String(v).matchAll(/"id"="([0-9a-fA-F-]{36})"(?:;"description"="([^"]*)")?/g)].map((m) => ({ id: m[1], description: m[2] }));
+  const out = items.filter((i) => i?.id).map((i) => (i.description ? { id: i.id, description: i.description } : { id: i.id }));
+  return out.length ? out : undefined;
+}
+
 function policyToConfig(p) {
   const o = {
     ActivationDuration: p.ActivationDuration,
@@ -219,6 +228,7 @@ function policyToConfig(p) {
     AuthenticationContext_Enabled: toBool(p.AuthenticationContext_Enabled) ? true : undefined,
     AuthenticationContext_Value: toBool(p.AuthenticationContext_Enabled) ? csv(p.AuthenticationContext_Value) : undefined,
     ApprovalRequired: toBool(p.ApprovalRequired),
+    Approvers: toBool(p.ApprovalRequired) ? parseApprovers(p.Approvers) : undefined,
     AllowPermanentEligibleAssignment: toBool(p.AllowPermanentEligibleAssignment),
     MaximumEligibleAssignmentDuration: p.MaximumEligibleAssignmentDuration,
     AllowPermanentActiveAssignment: toBool(p.AllowPermanentActiveAssignment),
@@ -298,7 +308,18 @@ tenantToolReg('drift', 'Compare a config file with the live tenant policies (Tes
   tenantId: TID, configPath: CFG,
 }, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(pickConfigPath(configPath))} -PassThru`), { jsonOnly: true }));
 
-tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched.', {
+// One "[MATCH]" line per unchanged assignment floods the model context on large tenants: keep the count only.
+function condensePlan(out) {
+  const lines = out.split(/\r?\n/);
+  const match = lines.filter((l) => /\[MATCH\]/.test(l));
+  if (match.length < 20) return out;
+  const kept = lines.filter((l) => !/\[MATCH\]/.test(l));
+  const i = kept.findIndex((l) => /\[ASSIGN\]|Assignment processing/.test(l));
+  kept.splice(i >= 0 ? i : 0, 0, `(${match.length} assignments already match the config, lines omitted)`);
+  return kept.join('\n');
+}
+
+tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched. WARNING for mode=initial: cleanup considers ALL roles of the tenant, not only roles present in the config. Check the "Found N assignments to remove" list before anyone runs initial for real.', {
   tenantId: TID, configPath: CFG,
   mode: z.enum(['delta', 'initial']).default('delta').describe('initial may list removals of assignments not in the config'),
   skipAssignments: z.boolean().default(false), skipPolicies: z.boolean().default(false),
@@ -313,10 +334,10 @@ tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothi
     $cfg | ConvertTo-Json -Depth 20 | Set-Content $tmp -Encoding utf8
     $ErrorActionPreference = 'Continue'
     Invoke-EasyPIMOrchestrator -ConfigFilePath $tmp -TenantId ${q(tenantId)} -Mode ${mode} -WhatIf ${skipAssignments ? '-SkipAssignments' : ''} ${skipPolicies ? '-SkipPolicies' : ''} *>&1 | Out-String -Width 300
-  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`);
+  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`, { timeoutMs: 900000, post: condensePlan });
 });
 
-tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields, not notifications or approvers.', {
+tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields and approvers, not notifications.', {
   tenantId: TID, roleNames: z.array(z.string()).min(1).max(30),
 }, async ({ tenantId, roleNames }) => {
   try {
@@ -355,7 +376,7 @@ async function entraAssignments() {
       $uri = 'v1.0/roleManagement/directory/' + $u + '?$expand=principal,roleDefinition&$top=200'
       while ($uri) {
         $r = Invoke-MgGraphRequest -Method GET -Uri $uri
-        foreach ($i in $r.value) { $rows += [pscustomobject]@{ kind = $k; role = $i.roleDefinition.displayName; ptype = ($i.principal.'@odata.type' -replace '#microsoft.graph.',''); pname = $i.principal.userPrincipalName; pdisplay = $i.principal.displayName; atype = $i.assignmentType; end = $i.endDateTime } }
+        foreach ($i in $r.value) { $rows += [pscustomobject]@{ kind = $k; role = $i.roleDefinition.displayName; ptype = ($i.principal.'@odata.type' -replace '#microsoft.graph.',''); pname = $i.principal.userPrincipalName; pdisplay = $i.principal.displayName; pid = $i.principalId; atype = $i.assignmentType; start = $i.startDateTime; end = $i.endDateTime; scope = $i.directoryScopeId } }
         $uri = $r.'@odata.nextLink'
       }
     }
@@ -545,29 +566,60 @@ server.tool('onboarding', 'Guided first-run setup. Reports what is ready (module
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
-tenantToolReg('create_starter_config', 'Create a first pim-config.json from the LIVE tenant for users who have no config yet: protects the signed-in account and exports the current policy of the given Entra roles. Writes the file only if it does not exist, validates it, and saves it as the default config. Read-only on the tenant.', {
+// Orchestrator Assignments.EntraRoles from live schedule instances: tenant-wide direct assignments only
+// (activations and scoped assignments are not config material). Permanent assignments carry no duration.
+function assignmentsConfig(rows, roleNames) {
+  const wanted = new Set(roleNames);
+  const byRole = new Map();
+  let skipped = 0;
+  for (const r of rows) {
+    if (!wanted.has(r.role) || !r.pid) continue;
+    if (r.atype === 'Activated' || (r.scope && r.scope !== '/')) { skipped++; continue; }
+    const a = { principalId: r.pid, principalType: { user: 'User', group: 'Group', servicePrincipal: 'ServicePrincipal' }[r.ptype] ?? 'User', assignmentType: r.kind === 'eligible' ? 'Eligible' : 'Active' };
+    if (!PERM_END(r.end) && r.start) {
+      const days = Math.max(1, Math.ceil((new Date(r.end) - new Date(r.start)) / 86400000));
+      a.duration = `P${days}D`;
+    }
+    byRole.set(r.role, [...(byRole.get(r.role) ?? []), a]);
+  }
+  const EntraRoles = [...byRole].map(([roleName, assignments]) => ({ roleName, assignments }));
+  return { EntraRoles, count: EntraRoles.reduce((n, e) => n + e.assignments.length, 0), skipped };
+}
+
+tenantToolReg('create_starter_config', 'Create a first pim-config.json from the LIVE tenant for users who have no config yet: protects the signed-in account and exports the current policy of the given Entra roles, and by default their current direct assignments (so an initial-mode run does not remove them). Writes the file only if it does not exist, validates it, and saves it as the default config. Read-only on the tenant.', {
   tenantId: TID,
   path: z.string().describe('Where to create the file, for example C:\\\\Users\\\\me\\\\pim-config.json'),
-  roleNames: z.array(z.string()).min(1).max(30).default(['Global Administrator', 'Privileged Role Administrator', 'Security Administrator']),
-}, async ({ tenantId, path, roleNames }) => {
+  roleNames: z.array(z.string()).min(1).max(150).optional().describe('Roles to export. Omit to export EVERY role that has a direct assignment (recommended: initial-mode cleanup looks at all roles, so roles missing from the config would have their assignments removed)'),
+  includeAssignments: z.boolean().default(true).describe('Also export current tenant-wide direct Entra assignments (eligible and active) of these roles'),
+}, async ({ tenantId, path, roleNames: askedRoles, includeAssignments }) => {
   try {
     if (existsSync(path)) return fail(`Refusing to overwrite ${path}. Choose another path.`);
     await ensureSession();
     const me = await pwsh.run(`(Invoke-MgGraphRequest -Method GET -Uri 'v1.0/me?$select=id').id`);
     const myId = me.split(/\r?\n/).map((l) => l.trim()).reverse().find((l) => /^[0-9a-f-]{36}$/i.test(l));
     if (!myId) return fail('Could not read the signed-in user id.');
-    const out = await pwsh.run(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`));
+    let rows = [];
+    if (includeAssignments || !askedRoles) rows = await entraAssignments();
+    const roleNames = askedRoles ?? (rows.length ? [...new Set(rows.filter((r) => r.pid && r.role && r.atype !== 'Activated').map((r) => r.role))].sort() : ['Global Administrator', 'Privileged Role Administrator', 'Security Administrator']);
+    const out = await pwsh.run(asJson(`Get-PIMEntraRolePolicy -tenantID ${q(tenantId)} -rolename @(${roleNames.map(q).join(',')})`), 600000);
     const list = [].concat(JSON.parse(out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l))));
     const config = {
       ProtectedUsers: [myId],
       EntraRoles: { Policies: Object.fromEntries(list.map((p) => [p.RoleName, policyToConfig(p)])) },
     };
+    let assignmentInfo;
+    if (includeAssignments) {
+      const a = assignmentsConfig(rows, roleNames);
+      if (a.count) config.Assignments = { EntraRoles: a.EntraRoles };
+      assignmentInfo = { exported: a.count, notExported: a.skipped };
+      if (a.skipped) assignmentInfo.warning = `${a.skipped} assignments (administrative-unit scoped or activations) cannot be expressed in the config. Verified live: an initial-mode run would REMOVE them. Add their principals to ProtectedUsers or use delta mode.`;
+    }
     const validation = check(config);
     if (!validation.valid) return fail({ message: 'Generated config is invalid, nothing written.', validation });
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(config, null, 2), { flag: 'wx' });
     saveSettings({ configPath: path });
-    return text({ created: path, protectedUser: myId, roles: Object.keys(config.EntraRoles.Policies), nextSteps: 'Review the file, then run lint_config and drift. It only mirrors current settings, so plan should show no change.' });
+    return text({ created: path, protectedUser: myId, roles: Object.keys(config.EntraRoles.Policies), assignments: assignmentInfo, nextSteps: 'Review the file, then run lint_config and drift. It only mirrors current settings, so plan should show no change.' });
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
