@@ -4,7 +4,15 @@ Local MCP server that helps an AI client write, check and preview EasyPIM Orches
 
 ## Getting started
 
-New to EasyPIM or no config yet? In VS Code Chat run the `/mcp.easypim-orchestrator.onboarding` prompt, or just ask "help me get started". The `onboarding` tool checks the modules, your sign-in and your config, then guides you one step at a time. With no config, `create_starter_config` builds one from your live tenant (protects your account, mirrors the current policy of a few roles) and never overwrites an existing file.
+1. Prerequisites: Node 20 or later, PowerShell 7, and the `EasyPIM` and `EasyPIM.Orchestrator` modules.
+2. Clone the repo, run `npm install` in `mcp/`, and add the server to VS Code in `.vscode/mcp.json`:
+   `{"servers":{"easypim":{"type":"stdio","command":"node","args":["<path>/mcp/server.mjs"]}}}`
+3. Open Copilot Chat in **Agent** mode and check that the `easypim` tools are enabled (tools icon).
+4. Type `/mcp.easypim.easypim` (the part after `mcp.` is the key you used in `mcp.json`). It checks your setup and offers a menu: analyse the tenant, migrate to a clean config, check drift, who has a role, validate a config. You can also just ask in plain language, for example "analyse my PIM policies".
+
+Slow calls (plan, drift, analysis) hand back a job after about 40 seconds and the assistant collects the result with `job_status`. Full reports and proposed configs are written to `~/.easypim-mcp/out/` and every result suggests the next step.
+
+New to EasyPIM or no config yet? Run the `/mcp.easypim.onboarding` prompt, or just ask "help me get started". The `onboarding` tool checks the modules, your sign-in and your config, then guides you one step at a time. With no config, `create_starter_config` builds one from your live tenant (protects your account, mirrors the current policy of a few roles) and never overwrites an existing file.
 
 The chosen config path is saved in `~/.easypim-mcp/config.json` (no secrets) so `lint_config`, `drift`, `plan` and friends work without a path. An explicit `path` or `configPath` always wins. `tenantId` is optional everywhere and defaults to the tenant you are signed in to.
 
