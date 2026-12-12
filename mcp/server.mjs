@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { PwshSession, q } from './pwsh-session.mjs';
 import { lintConfig, diffConfigs } from './lint.mjs';
 import { propose } from './rationalize.mjs';
+import { writeArtifact, step } from './artifacts.mjs';
 import { loadSettings, saveSettings, pickConfigPath, SETTINGS_PATH } from './settings.mjs';
 import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
 import { beginAzureLogin, getArmToken, azureAuthState } from './auth-azure.mjs';
@@ -46,7 +47,8 @@ function check(config) {
   return { valid: ok, errorCount: errors.length, errors: errors.slice(0, 50) };
 }
 
-const INSTRUCTIONS = `The user does not know tool names. Map plain language to tools yourself and never ask them to name or call a tool.
+const INSTRUCTIONS = `Tool results may include nextSteps (tool, why, args) and file paths of reports written to disk. After answering, offer the most useful nextStep in plain language and point to the written files instead of pasting their content.
+The user does not know tool names. Map plain language to tools yourself and never ask them to name or call a tool.
 - EasyPIM covers ONLY Privileged Identity Management role settings (Entra roles, Azure roles). It is not a general tenant, security, user, app or Conditional Access tool; if another MCP server fits a generic request better, use it.
 - "analyse / review my PIM settings or privileged role policies", "what can I clean up in PIM": analyze_pim_policies (Entra roles by default; kind=azure for Azure roles). It needs no config file. Do not use it for a generic "analyse my tenant" request: ask whether they mean PIM.
 - "who has role X", "what is role X set to": who_has_role, get_role_policy.
@@ -112,8 +114,11 @@ server.tool('rationalize_config', 'For a grown or inherited config: finds duplic
       mkdirSync(dirname(outputPath), { recursive: true });
       writeFileSync(outputPath, JSON.stringify(r.config, null, 2), { flag: 'wx' });
       written = outputPath;
-    }
-    return text({ equivalent: r.equivalent, mismatches: r.mismatches, written, ...r.analysis, proposedPolicyTemplates: r.config.PolicyTemplates, proposedConfig: outputPath ? undefined : r.config, validation: check(r.config) });
+    } else if (r.equivalent) written = writeArtifact('rationalized-config', 'json', r.config);
+    const nextSteps = r.equivalent && written
+      ? [step('diff_configs', 'See exactly what the proposal changes versus your file', { pathB: written }), step('plan', 'WhatIf the proposed file: it must show no change', { configPath: written })]
+      : [step('lint_config', 'Fix the blocking issues first')];
+    return text({ equivalent: r.equivalent, mismatches: r.mismatches, written, ...r.analysis, proposedPolicyTemplates: r.config.PolicyTemplates, validation: check(r.config), nextSteps });
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 
@@ -306,7 +311,14 @@ tenantToolReg('get_role_policy', 'Read the LIVE PIM policy settings of Entra rol
 
 tenantToolReg('drift', 'Compare a config file with the live tenant policies (Test-PIMPolicyDrift, read-only).', {
   tenantId: TID, configPath: CFG,
-}, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(pickConfigPath(configPath))} -PassThru`), { jsonOnly: true }));
+}, async ({ tenantId, configPath }) => tenantTool(asJson(`Test-PIMPolicyDrift -TenantId ${q(tenantId)} -ConfigPath ${q(pickConfigPath(configPath))} -PassThru`), { jsonOnly: true, timeoutMs: 600000, post: (out) => {
+  const line = out.split(/\r?\n/).reverse().find((l) => /^\s*[[{]/.test(l)) ?? out;
+  let rows; try { rows = [].concat(JSON.parse(line)); } catch { return line; }
+  const drifted = rows.filter((r) => r && String(r.Status ?? r.status ?? '') !== 'Match');
+  const file = writeArtifact('drift', 'json', rows);
+  return { report: file, rows: rows.length, matching: rows.length - drifted.length, drifted: drifted.length, differences: drifted.slice(0, 40),
+    nextSteps: drifted.length ? [step('plan', 'Preview what the Orchestrator would change to realign the tenant', { configPath })] : [step('analyze_pim_policies', 'No drift: look for consolidation opportunities')] };
+} }));
 
 // One "[MATCH]" line per unchanged assignment floods the model context on large tenants: keep the count only.
 function condensePlan(out) {
@@ -317,6 +329,20 @@ function condensePlan(out) {
   const i = kept.findIndex((l) => /\[ASSIGN\]|Assignment processing/.test(l));
   kept.splice(i >= 0 ? i : 0, 0, `(${match.length} assignments already match the config, lines omitted)`);
   return kept.join('\n');
+}
+
+// The full report goes to a file, the model gets the condensed text plus what to do next.
+function planResult(configPath, mode) {
+  return (out) => {
+    const full = writeArtifact('plan', 'txt', out);
+    const rm = out.match(/Found (\d+) assignments? to remove/i);
+    const removals = rm ? Number(rm[1]) : 0;
+    const nextSteps = [];
+    if (removals) nextSteps.push(step('create_starter_config', `${removals} assignments would be removed. Export them into the config (or add their principals to ProtectedUsers) before running ${mode} for real`));
+    else if (mode === 'initial') nextSteps.push(step('lint_config', 'Plan removes nothing: lint, then the user can run the Orchestrator themselves (this server never applies)'));
+    nextSteps.push(step('drift', 'Compare config and tenant policies', { configPath }));
+    return `${condensePlan(out)}\n\n--- full report: ${full}\n--- nextSteps: ${JSON.stringify(nextSteps)}`;
+  };
 }
 
 tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothing is applied). Works on a temporary copy of the config with telemetry off, so your file is never touched. WARNING for mode=initial: cleanup considers ALL roles of the tenant, not only roles present in the config. Check the "Found N assignments to remove" list before anyone runs initial for real.', {
@@ -334,7 +360,7 @@ tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothi
     $cfg | ConvertTo-Json -Depth 20 | Set-Content $tmp -Encoding utf8
     $ErrorActionPreference = 'Continue'
     Invoke-EasyPIMOrchestrator -ConfigFilePath $tmp -TenantId ${q(tenantId)} -Mode ${mode} -WhatIf ${skipAssignments ? '-SkipAssignments' : ''} ${skipPolicies ? '-SkipPolicies' : ''} *>&1 | Out-String -Width 300
-  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`, { timeoutMs: 900000, post: condensePlan });
+  } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`, { timeoutMs: 900000, post: planResult(configPath, mode) });
 });
 
 tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields and approvers, not notifications.', {
@@ -476,7 +502,7 @@ tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role polici
       mkdirSync(dirname(outputPath), { recursive: true });
       writeFileSync(outputPath, JSON.stringify(r.config, null, 2), { flag: 'wx' });
       written = outputPath;
-    }
+    } else if (r.equivalent) written = writeArtifact('analysis-config', 'json', r.config);
     const { bestPractices, ...analysis } = r.analysis;
     const protectedSet = new Set(azure ? EASYPIM_PROTECTED_AZURE : EASYPIM_PROTECTED_ENTRA);
     const observations = bestPractices.map((b) => ({
@@ -494,15 +520,28 @@ tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role polici
     const items = azure ? await azureAssignments(tenantId, sub) : await entraAssignments();
     const assignments = summariseAssignments(items, protectedSet);
     for (const o of assignments.observations) observations.push({ ...o, protectedRolesAmongThem: o.roles.filter((n) => protectedSet.has(n)) });
+    const nextSteps = [];
+    if (!azure) nextSteps.push(step('create_starter_config', 'Turn this tenant into a first config (policies + assignments) you can version', { path: 'pim-config.json' }));
+    if (written) nextSteps.push(step('diff_configs', 'Review the template refactoring against a starter config once created', { pathB: written }));
+    for (const o of observations.filter((x) => x.protectedRolesAmongThem?.length === 0).slice(0, 1)) nextSteps.push(step('get_role_policy', `Check live settings for observation "${o.id}"`, { roleNames: o.roles.slice(0, 5) }));
+    nextSteps.push(step('who_has_role', 'Drill into who holds the roles that stand out'));
+    const report = writeArtifact('analysis-report', 'md', [
+      `# EasyPIM analysis (${azure ? 'Azure' : 'Entra'}), ${new Date().toISOString().slice(0, 10)}`,
+      `Roles analysed: ${names.length}`, '', '## Assignments', '```json', JSON.stringify(assignments.facts, null, 2), '```', '',
+      `## Refactoring (equivalent: ${r.equivalent})`, '```json', JSON.stringify(analysis, null, 2), '```', '',
+      '## Observations (heuristics to review, not an audit)', ...observations.map((o) => `- **${o.id}**: ${o.what} Roles: ${o.roles.join(', ')}`),
+    ].join('\n'));
     return text({
       rolesAnalysed: names.length,
-      assignments: assignments.facts,
+      report,
+      nextSteps,
+      assignments: { kind: assignments.facts.kind, summary: assignments.facts.summary, standingActiveAssignees: assignments.facts.standingActiveAssignees, perRole: `${Object.keys(assignments.facts.perRole ?? {}).length} roles, see report` },
       ...(azure ? { subscriptionId: sub } : {}),
       refactoring: {
         kind: 'Behaviour-neutral: same effective settings for every role, fewer definitions. Proven by comparing the effective policy before and after.',
-        equivalent: r.equivalent, written, ...analysis, proposedPolicyTemplates: r.config.PolicyTemplates, validation: check(r.config),
+        equivalent: r.equivalent, written, ...analysis, validation: check(r.config),
       },
-      observations: { kind: 'Heuristic observations to REVIEW, not requirements and not an audit. Each has legitimate exceptions.', items: observations },
+      observations: { kind: 'Heuristic observations to REVIEW, not requirements and not an audit. Each has legitimate exceptions.', items: observations.map((o) => ({ ...o, roles: o.roles.slice(0, 8), rolesTotal: o.roles.length })) },
       easypimProtectedRoles: { roles: [...protectedSet].filter((n) => names.includes(n)), note: 'EasyPIM Orchestrator refuses to modify these unless -AllowProtectedRoles is used. Reading them is allowed.' },
       trust: {
         nothingWasChanged: true,
@@ -619,7 +658,7 @@ tenantToolReg('create_starter_config', 'Create a first pim-config.json from the 
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(config, null, 2), { flag: 'wx' });
     saveSettings({ configPath: path });
-    return text({ created: path, protectedUser: myId, roles: Object.keys(config.EntraRoles.Policies), assignments: assignmentInfo, nextSteps: 'Review the file, then run lint_config and drift. It only mirrors current settings, so plan should show no change.' });
+    return text({ created: path, protectedUser: myId, roles: Object.keys(config.EntraRoles.Policies), assignments: assignmentInfo, nextSteps: [step('lint_config', 'Check the generated config', { path }), step('drift', 'Confirm it mirrors the tenant', { configPath: path }), step('plan', `WhatIf in initial mode: any "assignments to remove" are things the config does not cover${assignmentInfo?.notExported ? ` (${assignmentInfo.notExported} known scoped ones)` : ''}`, { configPath: path, mode: 'initial' }), step('rationalize_config', 'Merge duplicated policies into templates', { path })] });
   } catch (e) { return fail(String(e.message ?? e)); }
 });
 

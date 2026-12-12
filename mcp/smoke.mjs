@@ -1,8 +1,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const c = new Client({ name: 't', version: '1' });
-await c.connect(new StdioClientTransport({ command: 'node', args: ['server.mjs'] }));
+await c.connect(new StdioClientTransport({ command: 'node', args: ['server.mjs'], env: { ...process.env, EASYPIM_MCP_OUT: join(tmpdir(), `easypim-mcp-test-${process.pid}`) } }));
 console.log((await c.listTools()).tools.map((t) => t.name).join(','));
 const call = async (name, args) => (await c.callTool({ name, arguments: args })).content[0].text;
 console.log(await call('validate_config', { path: '../tests/validation.json' }));
