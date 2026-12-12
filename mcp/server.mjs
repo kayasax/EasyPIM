@@ -5,6 +5,7 @@ import { PwshSession, q } from './pwsh-session.mjs';
 import { lintConfig, diffConfigs } from './lint.mjs';
 import { propose } from './rationalize.mjs';
 import { writeArtifact, step } from './artifacts.mjs';
+import { runOrDetach, jobStatus, pendingJobs } from './jobs.mjs';
 import { loadSettings, saveSettings, pickConfigPath, SETTINGS_PATH } from './settings.mjs';
 import { beginDeviceLogin, authState, getToken, READ_SCOPES } from './auth.mjs';
 import { beginAzureLogin, getArmToken, azureAuthState } from './auth-azure.mjs';
@@ -203,15 +204,25 @@ async function tenantTool(script, { jsonOnly = false, timeoutMs, post } = {}) {
 
 const TID = z.string().optional().describe('Tenant GUID or domain. Defaults to the tenant you are signed in to (see connection_status).');
 const CFG = z.string().optional().describe('Path to pim-config.json. Defaults to the path saved by the onboarding tool.');
-// Fills in the signed-in tenant when the caller does not pass one, so the model never has to guess it.
-function tenantToolReg(name, desc, shape, handler) {
+const runningMsg = (v) => text({ status: 'running', ...v, message: `Still working (${v.elapsedSeconds}s). Tell the user it is in progress, then call job_status with this jobId to collect the result.`, nextSteps: [step('job_status', 'Collect the result when ready', { jobId: v.jobId })] });
+
+// slow=true: if the tool takes more than ~40 s it returns a job handle and keeps working in the background.
+function tenantToolReg(name, desc, shape, handler, { slow = false } = {}) {
   server.tool(name, desc, shape, async (args) => {
     await getToken().catch(() => null);
     const tenantId = args.tenantId ?? authState().tenantId;
     if (!tenantId) return fail('Not signed in. Ask the user which tenant (domain or ID) if you do not know it, call connect_tenant, show them the code and URL, wait until they confirm, then retry their original request.');
-    return handler({ ...args, tenantId });
+    const run = () => handler({ ...args, tenantId });
+    return slow ? runOrDetach(name, run, { running: runningMsg }) : run();
   });
 }
+
+server.tool('job_status', 'Collect the result of a slow tool (plan, drift, analyze_pim_policies, create_starter_config) that returned status=running. Waits up to ~40 s; call again if it is still running. Without jobId lists the pending jobs.', {
+  jobId: z.string().optional(),
+}, async ({ jobId }) => {
+  if (!jobId) return text({ pending: pendingJobs() });
+  return jobStatus(jobId, { running: runningMsg, unknown: (id, known) => fail(`No job ${id}. Pending: ${known.join(', ') || 'none'}. Results are delivered once: re-run the tool if you lost it.`) });
+});
 
 const toBool = (v) => (typeof v === 'string' ? v.toLowerCase() === 'true' : !!v);
 const csv = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
@@ -318,7 +329,7 @@ tenantToolReg('drift', 'Compare a config file with the live tenant policies (Tes
   const file = writeArtifact('drift', 'json', rows);
   return { report: file, rows: rows.length, matching: rows.length - drifted.length, drifted: drifted.length, differences: drifted.slice(0, 40),
     nextSteps: drifted.length ? [step('plan', 'Preview what the Orchestrator would change to realign the tenant', { configPath })] : [step('analyze_pim_policies', 'No drift: look for consolidation opportunities')] };
-} }));
+} }), { slow: true });
 
 // One "[MATCH]" line per unchanged assignment floods the model context on large tenants: keep the count only.
 function condensePlan(out) {
@@ -361,7 +372,7 @@ tenantToolReg('plan', 'Preview what the Orchestrator would change (WhatIf, nothi
     $ErrorActionPreference = 'Continue'
     Invoke-EasyPIMOrchestrator -ConfigFilePath $tmp -TenantId ${q(tenantId)} -Mode ${mode} -WhatIf ${skipAssignments ? '-SkipAssignments' : ''} ${skipPolicies ? '-SkipPolicies' : ''} *>&1 | Out-String -Width 300
   } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }`, { timeoutMs: 900000, post: planResult(configPath, mode) });
-});
+  }, { slow: true });
 
 tenantToolReg('export_current_state', 'Build a config skeleton (EntraRoles.Policies) from the live policies of the given Entra roles and validate it against the schema. Read-only. Covers core policy fields and approvers, not notifications.', {
   tenantId: TID, roleNames: z.array(z.string()).min(1).max(30),
@@ -550,7 +561,7 @@ tenantToolReg('analyze_pim_policies', 'EasyPIM: analyse the LIVE PIM role polici
       },
     });
   } catch (e) { return fail(String(e.message ?? e)); }
-});
+}, { slow: true });
 
 tenantToolReg('resolve_principals', 'Resolve Entra object IDs to names (users and groups, read-only). Give ids, or a config path to resolve ProtectedUsers and every GUID found in the config.', {
   tenantId: TID, ids: z.array(z.string()).optional(), configPath: z.string().optional(),
@@ -660,7 +671,7 @@ tenantToolReg('create_starter_config', 'Create a first pim-config.json from the 
     saveSettings({ configPath: path });
     return text({ created: path, protectedUser: myId, roles: Object.keys(config.EntraRoles.Policies), assignments: assignmentInfo, nextSteps: [step('lint_config', 'Check the generated config', { path }), step('drift', 'Confirm it mirrors the tenant', { configPath: path }), step('plan', `WhatIf in initial mode: any "assignments to remove" are things the config does not cover${assignmentInfo?.notExported ? ` (${assignmentInfo.notExported} known scoped ones)` : ''}`, { configPath: path, mode: 'initial' }), step('rationalize_config', 'Merge duplicated policies into templates', { path })] });
   } catch (e) { return fail(String(e.message ?? e)); }
-});
+}, { slow: true });
 
 server.prompt('onboarding', 'Set up EasyPIM MCP step by step', async () => ({
   messages: [{ role: 'user', content: { type: 'text', text: 'Help me get started with EasyPIM. Call the onboarding tool and guide me one step at a time.' } }],
